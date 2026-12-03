@@ -39,6 +39,11 @@ storage/framework/sessions/
 storage/framework/views/
 storage/logs/
 
+# Node & scratch workspaces
+node_modules/
+scratch/
+.remotion/
+
 # Remotion marketing video build outputs
 remotion_marketing/node_modules/
 remotion_marketing/out/

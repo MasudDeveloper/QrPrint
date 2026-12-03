@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Printing;
 using System.Diagnostics;
 using System.Threading;
@@ -563,25 +564,26 @@ namespace PrintSheba
         {
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
             bool isDuplex = job.is_duplex || (config != null && config.force_duplex);
+            bool isColor = string.Equals(job.color_mode, "color", StringComparison.OrdinalIgnoreCase);
 
             // A. Images: Native GDI scaled print
             if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp" || ext == ".gif")
             {
-                return PrintImageNatively(filePath, printerName, job.copies, isDuplex);
+                return PrintImageNatively(filePath, printerName, job.copies, isDuplex, isColor);
             }
 
             // B. PDF / Documents: Windows hidden shell print
-            return PrintDocumentSilently(filePath, printerName, job.copies, isDuplex, job.page_range);
+            return PrintDocumentSilently(filePath, printerName, job.copies, isDuplex, job.page_range, isColor);
         }
 
-        private bool PrintImageNatively(string filePath, string printerName, int copies, bool isDuplex = false)
+        private bool PrintImageNatively(string filePath, string printerName, int copies, bool isDuplex = false, bool isColor = false)
         {
             try
             {
                 using (var image = Image.FromFile(filePath))
                 {
                     int totalCopies = Math.Max(1, copies);
-                    Log(string.Format("🖼️ ইমেজ প্রিন্ট হচ্ছে ➔ \"{0}\" (মোট কপি: {1})", printerName, totalCopies));
+                    Log(string.Format("🖼️ ইমেজ প্রিন্ট হচ্ছে ➔ \"{0}\" ({1}, মোট কপি: {2})", printerName, isColor ? "কালার" : "সাদাকালো", totalCopies));
 
                     for (int c = 0; c < totalCopies; c++)
                     {
@@ -589,6 +591,7 @@ namespace PrintSheba
                         {
                             pd.PrinterSettings.PrinterName = printerName;
                             pd.PrinterSettings.Copies = 1;
+                            pd.DefaultPageSettings.Color = isColor;
 
                             if (isDuplex && pd.PrinterSettings.CanDuplex)
                             {
@@ -608,7 +611,27 @@ namespace PrintSheba
                                 int x = m.Left + (m.Width - w) / 2;
                                 int y = m.Top + (m.Height - h) / 2;
 
-                                ev.Graphics.DrawImage(image, x, y, w, h);
+                                if (!isColor)
+                                {
+                                    // Force pure grayscale pixels so color printers never mix CMY ink on B&W jobs
+                                    var cm = new ColorMatrix(new float[][]
+                                    {
+                                        new float[] {0.299f, 0.299f, 0.299f, 0, 0},
+                                        new float[] {0.587f, 0.587f, 0.587f, 0, 0},
+                                        new float[] {0.114f, 0.114f, 0.114f, 0, 0},
+                                        new float[] {0,      0,      0,      1, 0},
+                                        new float[] {0,      0,      0,      0, 1}
+                                    });
+                                    using (var ia = new ImageAttributes())
+                                    {
+                                        ia.SetColorMatrix(cm);
+                                        ev.Graphics.DrawImage(image, new Rectangle(x, y, w, h), 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, ia);
+                                    }
+                                }
+                                else
+                                {
+                                    ev.Graphics.DrawImage(image, x, y, w, h);
+                                }
                             };
 
                             pd.Print();
@@ -629,7 +652,7 @@ namespace PrintSheba
             }
         }
 
-        private bool PrintDocumentSilently(string filePath, string printerName, int copies, bool isDuplex = false, string pageRange = null)
+        private bool PrintDocumentSilently(string filePath, string printerName, int copies, bool isDuplex = false, string pageRange = null, bool isColor = false)
         {
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
             int totalCopies = Math.Max(1, copies);
@@ -693,16 +716,17 @@ namespace PrintSheba
                     if (!string.IsNullOrEmpty(sumatraExe))
                     {
                         string duplexParam = isDuplex ? ",duplexlong" : ",simplex";
+                        string colorParam = isColor ? ",color" : ",monochrome";
                         string rangeParam = !string.IsNullOrEmpty(pageRange) ? pageRange.Trim() + "," : "";
                         string rangeLog = !string.IsNullOrEmpty(pageRange) ? string.Format(", পেজ রেঞ্জ: {0}", pageRange.Trim()) : "";
-                        Log(string.Format("🚀 সুমাত্রা ইঞ্জিন দিয়ে প্রিন্ট হচ্ছে (মোড: {0}{1}, মোট কপি: {2})...", isDuplex ? "২-সাইড (Duplex)" : "১-সাইড (Simplex)", rangeLog, totalCopies));
+                        Log(string.Format("🚀 সুমাত্রা ইঞ্জিন দিয়ে প্রিন্ট হচ্ছে (মোড: {0}, {1}{2}, মোট কপি: {3})...", isDuplex ? "২-সাইড (Duplex)" : "১-সাইড (Simplex)", isColor ? "কালার" : "সাদাকালো", rangeLog, totalCopies));
 
                         bool allCopiesSuccess = true;
                         // Sequential spooling per copy: guarantees 100% compatibility across all printer drivers (Canon LBP, HP, Epson, Brother)
                         // and ensures natural collated sets without driver hardware limitations
                         for (int c = 0; c < totalCopies; c++)
                         {
-                            string args = string.Format("-silent -print-to \"{0}\" -print-settings \"{1}fit{2}\" \"{3}\"", printerName, rangeParam, duplexParam, filePath);
+                            string args = string.Format("-silent -print-to \"{0}\" -print-settings \"{1}fit{2}{3}\" \"{4}\"", printerName, rangeParam, duplexParam, colorParam, filePath);
 
                             var psi = new ProcessStartInfo
                             {
