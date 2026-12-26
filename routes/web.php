@@ -20,6 +20,10 @@ Route::get('/', function () {
     return view('welcome', compact('videoUrl', 'videoTitle'));
 })->name('home');
 
+Route::get('/office', function () {
+    return view('pages.office');
+})->name('office');
+
 Route::get('/features', function () {
     return view('features');
 })->name('features');
@@ -50,6 +54,7 @@ Route::get('/sitemap.xml', function () {
 
     $staticRoutes = [
         ['loc' => $baseUrl . '/', 'priority' => '1.0', 'changefreq' => 'weekly'],
+        ['loc' => $baseUrl . '/office', 'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => $baseUrl . '/features', 'priority' => '0.9', 'changefreq' => 'monthly'],
         ['loc' => $baseUrl . '/how-it-works', 'priority' => '0.8', 'changefreq' => 'monthly'],
         ['loc' => $baseUrl . '/faq', 'priority' => '0.8', 'changefreq' => 'monthly'],

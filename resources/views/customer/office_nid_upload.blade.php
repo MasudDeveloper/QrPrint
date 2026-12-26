@@ -281,14 +281,14 @@
 
                 <div class="grid grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">আপনার নাম / পদবী:</label>
-                        <input type="text" name="employee_name" 
+                        <label class="block text-xs font-bold text-slate-700 mb-1">আপনার নাম / পদবী: <span class="text-rose-600">*</span></label>
+                        <input type="text" name="employee_name" required maxlength="100" value="{{ old('employee_name') }}"
                             class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
                             placeholder="যেমন: শামীম (এইচআর)">
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">পিসি / রেফারেন্স নং:</label>
-                        <input type="text" name="pickup_reference" 
+                        <input type="text" name="pickup_reference" maxlength="100" value="{{ old('pickup_reference') }}"
                             class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
                             placeholder="যেমন: পিসি-২ / স্টাফ ফাইল">
                     </div>

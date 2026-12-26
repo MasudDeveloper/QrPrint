@@ -17,7 +17,7 @@ public class ApiClient {
 
     private static final String TAG = "PrintShebaApi";
 
-    static final String DEFAULT_SERVER_URL = "https://printsheba.mrdeveloper.xyz";
+    static final String DEFAULT_SERVER_URL = "https://printsheba.com";
 
     /** The shop token must not travel unencrypted, except to a development machine. */
     static String secureUrl(String url) {

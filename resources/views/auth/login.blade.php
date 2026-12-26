@@ -43,11 +43,11 @@
                 <img src="{{ asset('logo.svg') }}" alt="PrintSheba Logo" class="w-12 h-12 rounded-2xl shadow-lg group-hover:scale-105 transition-transform duration-300">
                 <div class="text-left">
                     <div class="text-2xl font-black text-slate-900 font-en tracking-tight">Print<span class="text-rose-500">Sheba</span></div>
-                    <span class="text-[10px] tracking-widest text-slate-400 font-bold block uppercase -mt-1">সাইবার ক্যাফে অটোমেশন</span>
+                    <span class="text-[10px] tracking-widest text-slate-400 font-bold block uppercase -mt-1">অফিস ও দোকানের প্রিন্ট</span>
                 </div>
             </a>
-            <h1 class="text-2xl font-black text-slate-900 mt-5">দোকানদার / এডমিন লগইন</h1>
-            <p class="text-xs text-slate-500 mt-1">আপনার ড্যাশবোর্ডে প্রবেশ করতে ইমেইল ও পাসওয়ার্ড দিন</p>
+            <h1 class="text-2xl font-black text-slate-900 mt-5">লগইন</h1>
+            <p class="text-sm text-slate-500 mt-1">আপনার ড্যাশবোর্ডে প্রবেশ করতে ইমেইল ও পাসওয়ার্ড দিন</p>
         </div>
 
         <!-- Login Card -->
@@ -80,9 +80,12 @@
                             পাসওয়ার্ড ভুলে গেছেন?
                         </a>
                     </div>
+                    <div class="relative">
                     <input type="password" id="password" name="password" required autocomplete="current-password"
-                        class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition-all"
-                        placeholder="আপনার গোপন পাসওয়ার্ড দিন">
+                        class="w-full pl-4 pr-16 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition-all"
+                        placeholder="আপনার গোপন পাসওয়ার্ড দিন">
+                        <button type="button" id="togglePassword" aria-controls="password" aria-pressed="false" class="absolute inset-y-0 right-0 px-4 text-xs font-bold text-slate-600 hover:text-rose-600">দেখুন</button>
+                    </div>
                 </div>
 
                 <div class="flex items-center justify-between text-xs pt-1">
@@ -97,11 +100,23 @@
                 </button>
             </form>
 
-            <div class="mt-6 pt-6 border-t border-slate-100 text-center text-xs text-slate-500">
-                নতুন দোকানদার? 
-                <a href="{{ route('register') }}" class="font-bold text-rose-600 hover:underline">নতুন দোকান রেজিস্টার করুন</a>
+            <div class="mt-6 pt-6 border-t border-slate-100 text-center text-sm text-slate-600">
+                অ্যাকাউন্ট নেই? নতুন খুলুন:
+                <div class="grid grid-cols-2 gap-3 mt-3">
+                    <a href="{{ route('register', ['type' => 'office']) }}" class="py-3 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-bold transition-colors">অফিস</a>
+                    <a href="{{ route('register', ['type' => 'shop']) }}" class="py-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition-colors">দোকান</a>
+                </div>
             </div>
         </div>
     </div>
+    <script>
+        document.getElementById('togglePassword').addEventListener('click', function () {
+            const input = document.getElementById('password');
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            this.textContent = show ? 'লুকান' : 'দেখুন';
+            this.setAttribute('aria-pressed', show);
+        });
+    </script>
 </body>
 </html>

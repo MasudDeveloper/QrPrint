@@ -18,6 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerPrintController extends Controller
 {
+    private const EMPLOYEE_NAME_MESSAGES = [
+        'employee_name.required' => 'আপনার নাম লিখুন। নাম ছাড়া প্রিন্ট দেওয়া যাবে না।',
+    ];
+
     private const PAPER_SIZES = 'A4,Legal,Letter,4x6_passport';
 
     private const CLOSED_NID = 'এই দোকানে এনআইডি প্রিন্ট সেবাটি বর্তমানে বন্ধ রয়েছে।';
@@ -270,9 +274,9 @@ class CustomerPrintController extends Controller
             'doc_total_pages' => 'nullable|integer|min:1|max:5000',
             'page_range' => 'nullable|string|max:100',
             'paper_size' => 'nullable|in:' . self::PAPER_SIZES,
-            'employee_name' => 'nullable|string|max:100',
+            'employee_name' => 'required|string|max:100',
             'pickup_reference' => 'nullable|string|max:100',
-        ]);
+        ], self::EMPLOYEE_NAME_MESSAGES);
 
         $document = $this->inspectDocument($request, $request->file('document'));
 
@@ -282,7 +286,7 @@ class CustomerPrintController extends Controller
         $job = PrintJob::create([
             'shop_id' => $shop->id,
             'job_token' => $this->newJobToken(),
-            'customer_name' => $request->input('employee_name') ?: 'অফিস কর্মী',
+            'customer_name' => $request->input('employee_name'),
             'customer_phone' => null,
             'pickup_reference' => $request->input('pickup_reference'),
             'file_name' => $fileName,
@@ -342,16 +346,16 @@ class CustomerPrintController extends Controller
         $request->validate([
             'color_mode' => 'required|in:bw,color',
             'copies' => 'required|integer|min:1|max:100',
-            'employee_name' => 'nullable|string|max:100',
+            'employee_name' => 'required|string|max:100',
             'pickup_reference' => 'nullable|string|max:100',
-        ]);
+        ], self::EMPLOYEE_NAME_MESSAGES);
 
         $path = $this->buildNidPdf($request, $nidPdfService, $request->color_mode, 'office_nid_');
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
             'job_token' => $this->newJobToken(),
-            'customer_name' => $request->input('employee_name') ?: 'অফিস কর্মী',
+            'customer_name' => $request->input('employee_name'),
             'customer_phone' => null,
             'pickup_reference' => $request->input('pickup_reference'),
             'file_name' => basename($path),
