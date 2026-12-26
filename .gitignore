@@ -48,3 +48,13 @@ scratch/
 remotion_marketing/node_modules/
 remotion_marketing/out/
 remotion_marketing/.remotion/
+
+# Secrets, personal documents and archives: never commit
+*.zip
+*.sqlite
+/agent/config.json
+/public/downloads/config.json
+/public/demo_nid/
+/storage/app/private/
+/storage/app/public/print_uploads/
+/storage/app/public/share_temp/

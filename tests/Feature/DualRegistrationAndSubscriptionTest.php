@@ -328,7 +328,7 @@ class DualRegistrationAndSubscriptionTest extends TestCase
 
     public function test_admin_settings_can_update_rocket_number(): void
     {
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = User::factory()->create(['role' => 'super_admin']);
 
         $response = $this->actingAs($admin)->post(route('admin.settings.update'), [
             'admin_bkash_number' => '01700000001',

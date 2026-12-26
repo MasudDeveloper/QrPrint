@@ -7,6 +7,7 @@ use App\Models\Shop;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
@@ -38,6 +39,14 @@ class AuthController extends Controller
 
         if (Auth::attempt($credentials, $request->boolean('remember'))) {
             RateLimiter::clear($throttleKey);
+
+            if (Auth::user()->isSuspended()) {
+                Auth::logout();
+                return back()->withErrors([
+                    'email' => 'আপনার অ্যাকাউন্টটি স্থগিত (Suspended) রয়েছে। সুপার এডমিনের সাথে যোগাযোগ করুন।',
+                ])->onlyInput('email');
+            }
+
             $request->session()->regenerate();
             return $this->redirectBasedOnRole(Auth::user());
         }
@@ -70,7 +79,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
             'email' => 'required|string|email|max:255|unique:users',
-            'password' => 'required|string|min:6|confirmed',
+            'password' => 'required|string|min:8|confirmed',
             'account_type' => 'nullable|string|in:shop,office',
         ];
 
@@ -121,6 +130,7 @@ class AuthController extends Controller
         ]);
 
         Auth::login($user);
+        $request->session()->regenerate();
 
         $welcomeMsg = $isOffice
             ? 'স্বাগতম! আপনার অফিসের সেন্ট্রাল প্রিন্ট নেটওয়ার্ক সফলভাবে চালু হয়েছে।'
@@ -146,13 +156,14 @@ class AuthController extends Controller
     {
         $request->validate(['email' => 'required|email']);
 
-        $status = \Illuminate\Support\Facades\Password::sendResetLink(
-            $request->only('email')
-        );
+        try {
+            Password::sendResetLink($request->only('email'));
+        } catch (\Throwable $e) {
+            // Reported to the admin's error log; the visitor must not learn whether the account exists.
+            report($e);
+        }
 
-        return $status === \Illuminate\Support\Facades\Password::RESET_LINK_SENT
-            ? back()->with('status', 'আপনার ইমেইলে পাসওয়ার্ড রিসেট করার লিঙ্ক সফলভাবে পাঠানো হয়েছে!')
-            : back()->withErrors(['email' => 'এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।']);
+        return back()->with('status', 'এই ইমেইলে কোনো অ্যাকাউন্ট থাকলে পাসওয়ার্ড রিসেট করার লিঙ্ক পাঠানো হয়েছে। ইনবক্স ও স্প্যাম ফোল্ডার দেখুন।');
     }
 
     public function showResetPasswordForm(Request $request, $token = null)
@@ -167,20 +178,19 @@ class AuthController extends Controller
         $request->validate([
             'token' => 'required',
             'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
+            'password' => 'required|string|min:8|confirmed',
         ]);
 
-        $status = \Illuminate\Support\Facades\Password::reset(
+        $status = Password::reset(
             $request->only('email', 'password', 'password_confirmation', 'token'),
             function ($user, $password) {
                 $user->password = Hash::make($password);
                 $user->setRememberToken(Str::random(60));
                 $user->save();
-                Auth::login($user);
             }
         );
 
-        return $status === \Illuminate\Support\Facades\Password::PASSWORD_RESET
+        return $status === Password::PASSWORD_RESET
             ? redirect()->route('login')->with('success', 'পাসওয়ার্ড সফলভাবে পরিবর্তন করা হয়েছে!')
             : back()->withErrors(['email' => 'পাসওয়ার্ড রিসেট টোকেনটি সঠিক নয় বা মেয়াদ উত্তীর্ণ হয়েছে।']);
     }

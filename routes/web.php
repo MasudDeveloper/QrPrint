@@ -101,10 +101,10 @@ Route::post('/contact', function (\Illuminate\Http\Request $request) {
         'message' => 'required|string|max:1000',
     ]);
 
-    \Illuminate\Support\Facades\Log::info("নূতন যোগাযোগ বার্তা [Contact Form]: নাম: {$request->name}, ফোন: {$request->phone}, বার্তা: {$request->message}");
+    \App\Models\ContactMessage::create($request->only('name', 'phone', 'message'));
 
     return back()->with('success', 'ধন্যবাদ! আপনার বার্তাটি সফলভাবে পাঠানো হয়েছে। আমাদের টিম খুব দ্রুত আপনার সাথে যোগাযোগ করবে।');
-})->name('contact.submit');
+})->middleware('throttle:5,1')->name('contact.submit');
 
 /*
 |--------------------------------------------------------------------------
@@ -122,16 +122,16 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 // Password Reset Routes
 Route::get('/forgot-password', [AuthController::class, 'showForgotPasswordForm'])->name('password.request');
-Route::post('/forgot-password', [AuthController::class, 'sendResetLinkEmail'])->name('password.email');
+Route::post('/forgot-password', [AuthController::class, 'sendResetLinkEmail'])->middleware('throttle:5,1')->name('password.email');
 Route::get('/reset-password/{token}', [AuthController::class, 'showResetPasswordForm'])->name('password.reset');
-Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.update');
+Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1')->name('password.update');
 
 /*
 |--------------------------------------------------------------------------
 | Super Admin Routes (Protected)
 |--------------------------------------------------------------------------
 */
-Route::middleware(['auth'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', 'super_admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', [AdminController::class, 'dashboard'])->name('dashboard');
     Route::get('/live-status', [AdminController::class, 'liveStatus'])->name('live_status');
     Route::get('/settings', [AdminController::class, 'settings'])->name('settings');
@@ -140,11 +140,12 @@ Route::middleware(['auth'])->prefix('admin')->name('admin.')->group(function () 
     Route::get('/shops', [AdminController::class, 'shops'])->name('shops');
     Route::post('/shops/{shop}/toggle', [AdminController::class, 'toggleShopStatus'])->name('shops.toggle');
     Route::post('/shops/{shop}/plan', [AdminController::class, 'updateShopPlan'])->name('shops.plan');
-    Route::get('/shops/{shop}/login', [AdminController::class, 'loginAsShop'])->name('shops.login_as');
+    Route::post('/shops/{shop}/login', [AdminController::class, 'loginAsShop'])->name('shops.login_as');
     Route::get('/subscriptions', [AdminController::class, 'subscriptions'])->name('subscriptions');
     Route::get('/subscriptions/live', [AdminController::class, 'liveSubscriptions'])->name('subscriptions.live');
     Route::post('/subscriptions/{subscription}/approve', [AdminController::class, 'approveSubscription'])->name('subscriptions.approve');
     Route::post('/subscriptions/{subscription}/reject', [AdminController::class, 'rejectSubscription'])->name('subscriptions.reject');
+    Route::get('/messages', [AdminController::class, 'contactMessages'])->name('messages');
     Route::get('/print-jobs', [AdminController::class, 'printJobs'])->name('jobs');
     Route::post('/jobs/{job}/approve', [AdminController::class, 'approvePayment'])->name('jobs.approve');
     Route::post('/jobs/{job}/reprint', [AdminController::class, 'reprintJob'])->name('jobs.reprint');
@@ -174,7 +175,7 @@ Route::middleware(['auth'])->prefix('shop')->name('shop.')->group(function () {
     Route::get('/live-status', [ShopController::class, 'liveStatus'])->name('live_status');
     Route::post('/jobs/{job}/approve', [ShopController::class, 'approvePayment'])->name('jobs.approve');
     Route::post('/jobs/{job}/cancel', [ShopController::class, 'cancelJob'])->name('jobs.cancel');
-    Route::match(['get', 'post'], '/jobs/{job}/reprint', [ShopController::class, 'reprintJob'])->name('jobs.reprint');
+    Route::post('/jobs/{job}/reprint', [ShopController::class, 'reprintJob'])->name('jobs.reprint');
     Route::get('/jobs/{job}/slip', [ShopController::class, 'printJobSlip'])->name('jobs.slip');
     Route::get('/sync-status', [ShopController::class, 'syncStatus'])->name('sync_status');
     Route::get('/qr-poster', [ShopController::class, 'qrPoster'])->name('qr_poster');
@@ -187,6 +188,7 @@ Route::middleware(['auth'])->prefix('shop')->name('shop.')->group(function () {
     Route::post('/subscription/purchase', [ShopController::class, 'purchaseSubscription'])->name('subscription.purchase');
     Route::get('/subscription/status', [ShopController::class, 'subscriptionStatus'])->name('subscription.status');
     Route::get('/agent-setup', [ShopController::class, 'agentSetup'])->name('agent_setup');
+    Route::post('/agent-setup/regenerate-token', [ShopController::class, 'regenerateToken'])->name('agent_token.regenerate');
     Route::get('/agent-download/zip', [ShopController::class, 'downloadAgentZip'])->name('agent_download_zip');
     Route::get('/agent-download/exe', [ShopController::class, 'downloadAgentExe'])->name('agent_download_exe');
     Route::get('/agent-download/config', [ShopController::class, 'downloadAgentConfig'])->name('agent_download_config');
@@ -205,10 +207,10 @@ Route::middleware(['auth'])->prefix('shop')->name('shop.')->group(function () {
 });
 
 // PWA Web Share Target Public Handler (exempt from CSRF, redirects to authenticated quick-print)
-Route::match(['get', 'post'], '/shop/share-target', [ShopController::class, 'handleShareTarget'])->name('shop.share_target');
+Route::match(['get', 'post'], '/shop/share-target', [ShopController::class, 'handleShareTarget'])->middleware('throttle:30,1')->name('shop.share_target');
 
-// Direct Public Download with Token (For external Download Managers like FDM/IDM)
-Route::get('/download/package/{token}', [ShopController::class, 'downloadAgentZipPublic'])->name('agent_download_zip_public');
+// Direct Public Download with an expiring signed link (For external Download Managers like FDM/IDM)
+Route::get('/download/package/{shop}', [ShopController::class, 'downloadAgentZipPublic'])->middleware(['signed', 'throttle:20,1'])->name('agent_download_zip_public');
 
 /*
 |--------------------------------------------------------------------------
@@ -216,26 +218,26 @@ Route::get('/download/package/{token}', [ShopController::class, 'downloadAgentZi
 |--------------------------------------------------------------------------
 */
 Route::get('/print/{slug}', [CustomerPrintController::class, 'showUploadPage'])->name('customer.upload');
-Route::post('/print/{slug}', [CustomerPrintController::class, 'submitJob'])->name('customer.submit');
+Route::post('/print/{slug}', [CustomerPrintController::class, 'submitJob'])->middleware('throttle:print-submit')->name('customer.submit');
 Route::get('/print/{slug}/nid', [CustomerPrintController::class, 'showNidUploadPage'])->name('customer.nid_upload');
-Route::post('/print/{slug}/nid', [CustomerPrintController::class, 'submitNidJob'])->name('customer.nid_submit');
+Route::post('/print/{slug}/nid', [CustomerPrintController::class, 'submitNidJob'])->middleware('throttle:print-submit')->name('customer.nid_submit');
 
 // Dedicated Office Mode Routes (Zero payment, instant silent print for office workers)
 Route::get('/office/{slug}', [CustomerPrintController::class, 'showOfficeUploadPage'])->name('customer.office_upload');
-Route::post('/office/{slug}', [CustomerPrintController::class, 'submitOfficeJob'])->name('customer.office_submit');
+Route::post('/office/{slug}', [CustomerPrintController::class, 'submitOfficeJob'])->middleware('throttle:print-submit')->name('customer.office_submit');
 Route::get('/office/{slug}/nid', [CustomerPrintController::class, 'showOfficeNidUploadPage'])->name('customer.office_nid_upload');
-Route::post('/office/{slug}/nid', [CustomerPrintController::class, 'submitOfficeNidJob'])->name('customer.office_nid_submit');
+Route::post('/office/{slug}/nid', [CustomerPrintController::class, 'submitOfficeNidJob'])->middleware('throttle:print-submit')->name('customer.office_nid_submit');
 
 Route::get('/print/status/{jobToken}', [CustomerPrintController::class, 'jobStatus'])->name('customer.status');
 Route::get('/api/customer/status/{jobToken}', [CustomerPrintController::class, 'apiJobStatus']);
 
 // bKash Merchant Checkout API Routes
-Route::get('/payment/bkash/checkout/{jobToken}', [\App\Http\Controllers\PaymentController::class, 'initiateBkash'])->name('payment.bkash.checkout');
-Route::get('/payment/bkash/callback/{jobToken}', [\App\Http\Controllers\PaymentController::class, 'bkashCallback'])->name('payment.bkash.callback');
+Route::get('/payment/bkash/checkout/{jobToken}', [\App\Http\Controllers\PaymentController::class, 'initiateBkash'])->middleware('throttle:20,1')->name('payment.bkash.checkout');
+Route::get('/payment/bkash/callback/{jobToken}', [\App\Http\Controllers\PaymentController::class, 'bkashCallback'])->middleware('throttle:20,1')->name('payment.bkash.callback');
 
 // AI Document Auto-Crop & Perspective Detection Routes
-Route::post('/api/ai/auto-crop-document', [CustomerPrintController::class, 'autoCropDocument'])->name('api.ai.auto_crop');
-Route::post('/api/ai/detect-corners', [CustomerPrintController::class, 'detectDocumentCorners'])->name('api.ai.detect_corners');
+Route::post('/api/ai/auto-crop-document', [CustomerPrintController::class, 'autoCropDocument'])->middleware('throttle:ai')->name('api.ai.auto_crop');
+Route::post('/api/ai/detect-corners', [CustomerPrintController::class, 'detectDocumentCorners'])->middleware('throttle:ai')->name('api.ai.detect_corners');
 
 /*
 |--------------------------------------------------------------------------

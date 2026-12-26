@@ -130,7 +130,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadConfig() {
-        String serverUrl = prefs.getString("server_url", "http://10.0.2.2:8000");
+        String serverUrl = prefs.getString("server_url", ApiClient.DEFAULT_SERVER_URL);
         String apiToken = prefs.getString("api_token", "");
         boolean serviceEnabled = prefs.getBoolean("service_enabled", true);
 
@@ -186,6 +186,9 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "সার্ভার URL খালি রাখা যাবে না", Toast.LENGTH_SHORT).show();
             return;
         }
+
+        url = ApiClient.secureUrl(url);
+        etServerUrl.setText(url);
 
         prefs.edit()
                 .putString("server_url", url)

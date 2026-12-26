@@ -15,40 +15,39 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1. Super Admin User
-        $superAdmin = User::updateOrCreate(
-            ['email' => 'masud.info@gmail.com'],
-            [
+        // 1. Super Admin User. Re-seeding never touches an existing account's password.
+        $admin = User::firstOrNew(['email' => 'masud.info@gmail.com']);
+        if (!$admin->exists) {
+            $password = env('SEED_ADMIN_PASSWORD') ?: Str::password(16, symbols: false);
+            $admin->fill([
                 'name' => 'MR Developer (সুপার এডমিন)',
-                'password' => Hash::make('password'),
+                'password' => Hash::make($password),
                 'role' => 'super_admin',
                 'phone' => '01644416378',
                 'status' => 'active',
-            ]
-        );
+            ])->save();
+            $this->command?->warn("Super admin: {$admin->email} / {$password}  (write it down, it is shown once)");
+        }
 
-        // 2. Initial Settings
-        Setting::updateOrCreate(
-            ['key' => 'homepage_video_url'],
-            ['value' => 'https://www.youtube.com/embed/dQw4w9WgXcQ'] // Replaceable anytime from Super Admin panel
-        );
-        Setting::updateOrCreate(
-            ['key' => 'homepage_video_title'],
-            ['value' => 'কীভাবে ২ মিনিটে কাস্টমার নিজে নিজে প্রিন্ট করবে — লাইভ ভিডিও ডেমো']
-        );
-        Setting::updateOrCreate(
-            ['key' => 'developer_url'],
-            ['value' => 'https://mrdeveloper.xyz']
-        );
-        Setting::updateOrCreate(
-            ['key' => 'hotline_number'],
-            ['value' => '01644416378']
-        );
-        Setting::updateOrCreate(
-            ['key' => 'support_email'],
-            ['value' => 'masud.info@gmail.com']
-        );
+        // 2. Initial Settings: only the ones the admin has not set yet
+        foreach ([
+            'homepage_video_url' => '',
+            'homepage_video_title' => 'কীভাবে ২ মিনিটে কাস্টমার নিজে নিজে প্রিন্ট করবে — লাইভ ভিডিও ডেমো',
+            'developer_url' => 'https://mrdeveloper.xyz',
+            'hotline_number' => '01644416378',
+            'support_email' => 'masud.info@gmail.com',
+        ] as $key => $value) {
+            Setting::firstOrCreate(['key' => $key], ['value' => $value]);
+        }
 
+        // The demo shop has a well-known password, so it exists on development machines only.
+        if (app()->environment('local', 'testing')) {
+            $this->seedDemoShop();
+        }
+    }
+
+    private function seedDemoShop(): void
+    {
         // 3. Demo Shop Owner User & Shop
         $shopOwner = User::updateOrCreate(
             ['email' => 'shop@printsheba.com'],
@@ -75,7 +74,7 @@ class DatabaseSeeder extends Seeder
                 'rate_color_single' => 10.00,
                 'rate_color_double' => 18.00,
                 'rate_photo_passport' => 30.00,
-                'api_token' => 'DEMO-AGENT-TOKEN-883921',
+                'api_token' => Str::random(40),
                 'is_active' => true,
             ]
         );

@@ -56,6 +56,8 @@
                         প্রিন্ট সম্পন্ন হয়েছে!
                     @elseif($job->print_status === 'cancelled')
                         অর্ডারটি বাতিল করা হয়েছে
+                    @elseif($job->print_status === 'failed')
+                        প্রিন্টারে সমস্যা হয়েছে
                     @elseif($job->print_status === 'spooling')
                         প্রিন্টারে পেজ বের হচ্ছে...
                     @else
@@ -67,10 +69,14 @@
                         কাউন্টার থেকে আপনার প্রিন্ট করা পেজ সংগ্রহ করুন
                     @elseif($job->print_status === 'cancelled')
                         {{ $job->cancel_reason ? 'বাতিলের কারণ: ' . $job->cancel_reason : 'দোকানদার কর্তৃক এই প্রিন্ট অর্ডারটি বাতিল করা হয়েছে।' }}
+                    @elseif($job->print_status === 'failed')
+                        দোকানদারকে টোকেন নম্বরটি দেখান, তিনি আবার প্রিন্ট পাঠিয়ে দেবেন। নতুন করে টাকা দিতে হবে না।
                     @elseif($job->payment_status === 'paid')
                         পেমেন্ট নিশ্চিত হয়েছে, প্রিন্টার কাজ শুরু করেছে
+                    @elseif($job->needs_review)
+                        এই ফাইলের পেজ সংখ্যা স্বয়ংক্রিয়ভাবে গোনা যায়নি। {{ $job->transactions()->exists() ? 'পেমেন্ট পাওয়া গেছে, দোকানদার' : 'দোকানদার' }} পেজ মিলিয়ে দেখে প্রিন্ট ছাড়বেন।
                     @else
-                        পেমেন্ট ভেরিফাই হওয়ামাত্র স্বয়ংক্রিয়ভাবে পেজ বের হবে
+                        পেমেন্ট ভেরিফাই হওয়ামাত্র স্বয়ংক্রিয়ভাবে পেজ বের হবে
                     @endif
                 </p>
             </div>
@@ -139,7 +145,7 @@
             </div>
 
             <!-- bKash Direct Online Payment Button (For Commercial Unpaid Prints only) -->
-            @if(!$job->is_office_job && $job->payment_status !== 'paid' && $job->print_status !== 'cancelled' && \App\Services\BkashPgwService::isEnabled())
+            @if(!$job->is_office_job && $job->payment_status !== 'paid' && $job->print_status !== 'cancelled' && !$job->transactions()->exists() && \App\Services\BkashPgwService::isEnabled())
                 <div class="p-4 rounded-2xl bg-gradient-to-r from-pink-50 to-rose-50 border border-pink-200 text-left space-y-2">
                     <div class="flex items-center justify-between text-xs font-bold text-pink-900">
                         <span class="flex items-center gap-1.5">
@@ -212,6 +218,10 @@
                             isAlreadyCelebrated = true;
                         }
                         if (pollTimer) clearInterval(pollTimer);
+                    } else if (data.print_status === 'failed') {
+                        statusText.innerText = 'প্রিন্টারে সমস্যা হয়েছে';
+                        subText.innerText = 'দোকানদারকে টোকেন নম্বরটি দেখান, তিনি আবার প্রিন্ট পাঠিয়ে দেবেন। নতুন করে টাকা দিতে হবে না।';
+                        iconBox.innerText = '⚠️';
                     } else if (data.print_status === 'spooling') {
                         statusText.innerText = 'প্রিন্টারে পেজ বের হচ্ছে...';
                         subText.innerText = 'অনুগ্রহ করে অপেক্ষা করুন, প্রিন্ট কমান্ড পাঠানো হয়েছে';

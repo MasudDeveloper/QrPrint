@@ -114,15 +114,18 @@
                             <td class="px-6 py-4 text-right">
                                 <div class="flex items-center justify-end gap-2">
                                     <!-- 1. Login as Shop (Impersonate) -->
-                                    <a href="{{ route('admin.shops.login_as', $shop) }}" 
-                                       title="দোকানদারের ড্যাশবোর্ডে প্রবেশ করুন"
-                                       class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500 hover:text-white border border-indigo-500/30 transition-all flex items-center gap-1">
-                                        <span>🔑 প্রবেশ</span>
-                                    </a>
+                                    <form action="{{ route('admin.shops.login_as', $shop) }}" method="POST" class="inline">
+                                        @csrf
+                                        <button type="submit" title="দোকানদারের ড্যাশবোর্ডে প্রবেশ করুন"
+                                                class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500 hover:text-white border border-indigo-500/30 transition-all flex items-center gap-1 cursor-pointer">
+                                            <span>🔑 প্রবেশ</span>
+                                        </button>
+                                    </form>
 
                                     <!-- 2. Manage Package & Validity (Open Modal) -->
                                     <button type="button" 
-                                            onclick="openPlanModal('{{ $shop->id }}', '{{ addslashes($shop->name) }}', '{{ $shop->subscription_plan }}', {{ $shop->is_lifetime ? 'true' : 'false' }})" 
+                                            data-id="{{ $shop->id }}" data-name="{{ $shop->name }}"
+                                            onclick="openPlanModal(this.dataset.id, this.dataset.name)" 
                                             class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-purple-500/15 text-purple-300 hover:bg-purple-500 hover:text-white border border-purple-500/30 transition-all flex items-center gap-1 cursor-pointer">
                                         <span>🎁 মেয়াদ দিন</span>
                                     </button>
@@ -213,7 +216,7 @@
 </div>
 
 <script>
-    function openPlanModal(shopId, shopName, currentPlan, isLifetime) {
+    function openPlanModal(shopId, shopName) {
         document.getElementById('modalShopName').innerText = shopName + ' – প্যাকেজ ও মেয়াদ';
         document.getElementById('planModalForm').action = '/admin/shops/' + shopId + '/plan';
         document.getElementById('planModal').classList.remove('hidden');

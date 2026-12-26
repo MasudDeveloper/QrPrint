@@ -8,13 +8,38 @@ use App\Models\PrintJob;
 use App\Models\Transaction;
 use App\Models\Setting;
 use App\Models\ShopSubscription;
+use App\Services\DocumentInspector;
+use App\Support\PageRange;
+use App\Support\PrintStorage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class ShopController extends Controller
 {
+    /** Printable upload types and the content type each is previewed with. */
+    private const UPLOAD_TYPES = [
+        'pdf' => 'application/pdf',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'jfif' => 'image/jpeg',
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        'bmp' => 'image/bmp',
+        'gif' => 'image/gif',
+        'heic' => 'image/heic',
+        'heif' => 'image/heif',
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'txt' => 'text/plain',
+    ];
+
+    public function __construct(private readonly DocumentInspector $inspector)
+    {
+    }
+
     protected function getShop(): Shop
     {
         $user = Auth::user();
@@ -61,17 +86,19 @@ class ShopController extends Controller
         return $shop;
     }
 
+    /** The shop being managed, another shop of the same owner, or a super admin. */
+    private function mayManage(int $ownerShopId, Shop $shop, $user): bool
+    {
+        return $ownerShopId === (int) $shop->id
+            || $user->isSuperAdmin()
+            || Shop::where('id', $ownerShopId)->where('user_id', $user->id)->exists();
+    }
+
     public function dashboard()
     {
         $shop = $this->getShop();
         $todayJobs = PrintJob::where('shop_id', $shop->id)->whereDate('created_at', today())->get();
-        $todayJobEarnings = $todayJobs->where('payment_status', 'paid')->sum('total_amount');
-        $todayStandaloneEarnings = Transaction::where('shop_id', $shop->id)
-            ->whereNull('print_job_id')
-            ->where('status', 'completed')
-            ->whereDate('created_at', today())
-            ->sum('amount');
-        $todayEarnings = $todayJobEarnings + $todayStandaloneEarnings;
+        $todayEarnings = $this->todayEarnings($shop, $todayJobs);
         $todayPrintsCount = $todayJobs->where('print_status', 'printed')->count();
 
         $recentTransactions = Transaction::where('shop_id', $shop->id)
@@ -79,11 +106,7 @@ class ShopController extends Controller
             ->take(10)
             ->get();
 
-        $pendingJobs = PrintJob::where('shop_id', $shop->id)
-            ->whereIn('print_status', ['queued', 'spooling'])
-            ->latest()
-            ->take(15)
-            ->get();
+        $pendingJobs = $this->unfinishedJobs($shop);
 
         $completedJobs = PrintJob::where('shop_id', $shop->id)
             ->where('print_status', 'printed')
@@ -109,6 +132,29 @@ class ShopController extends Controller
             'printers',
             'recentTransactions'
         ));
+    }
+
+    /** Jobs still to be printed, including recent ones the printer failed on so they can be retried. */
+    private function unfinishedJobs(Shop $shop)
+    {
+        return PrintJob::where('shop_id', $shop->id)
+            ->where(fn ($query) => $query
+                ->whereIn('print_status', ['queued', 'spooling'])
+                ->orWhere(fn ($failed) => $failed->where('print_status', 'failed')->where('updated_at', '>=', now()->subHours(72))))
+            ->latest()
+            ->take(50)
+            ->get();
+    }
+
+    /** Paid jobs of today plus payments received today that no order has claimed yet. */
+    private function todayEarnings(Shop $shop, $todayJobs): float
+    {
+        return (float) $todayJobs->where('payment_status', 'paid')->sum('total_amount')
+            + (float) Transaction::where('shop_id', $shop->id)
+                ->whereNull('print_job_id')
+                ->where('status', 'completed')
+                ->whereDate('created_at', today())
+                ->sum('amount');
     }
 
     public function qrPoster()
@@ -228,9 +274,7 @@ class ShopController extends Controller
         $shop = $this->getShop();
         $user = Auth::user();
 
-        $canDelete = ((int) $printer->shop_id === (int) $shop->id) ||
-                     ($user && Shop::where('id', $printer->shop_id)->where('user_id', $user->id)->exists()) ||
-                     ($user && $user->isSuperAdmin());
+        $canDelete = $this->mayManage($printer->shop_id, $shop, $user);
 
         if ($canDelete) {
             $printer->delete();
@@ -243,7 +287,22 @@ class ShopController extends Controller
     public function agentSetup()
     {
         $shop = $this->getShop();
-        return view('shop.agent_setup', compact('shop'));
+        // Download managers do not share the browser's session, so they get a link that expires
+        // instead of one that carries the shop's API token.
+        $packageUrl = URL::temporarySignedRoute('agent_download_zip_public', now()->addHour(), ['shop' => $shop->id]);
+
+        return view('shop.agent_setup', compact('shop', 'packageUrl'));
+    }
+
+    /**
+     * Replace the shop's API token. The Windows agent and the Android app stop
+     * working until the new token is entered in them.
+     */
+    public function regenerateToken()
+    {
+        $this->getShop()->update(['api_token' => Str::random(40)]);
+
+        return redirect()->route('shop.agent_setup')->with('success', 'নতুন API টোকেন তৈরি হয়েছে! পুরোনো টোকেন আর কাজ করবে না। উইন্ডোজ এজেন্ট ও অ্যান্ড্রয়েড অ্যাপে নতুন টোকেনটি বসিয়ে দিন।');
     }
 
     public function downloadAgentExe()
@@ -267,7 +326,16 @@ class ShopController extends Controller
 
     public function downloadAgentZip()
     {
-        $shop = $this->getShop();
+        return $this->agentPackage($this->getShop());
+    }
+
+    public function downloadAgentZipPublic(Shop $shop)
+    {
+        return $this->agentPackage($shop);
+    }
+
+    private function agentPackage(Shop $shop)
+    {
         $zipFileName = 'PrintSheba-Windows-Package-' . \Illuminate\Support\Str::slug($shop->name) . '.zip';
         $tempZipPath = storage_path('app/' . uniqid('ps_pkg_') . '.zip');
 
@@ -301,76 +369,6 @@ class ShopController extends Controller
         }
 
         // 3. Add Shop-specific config.json (Pre-configured with shop API token)
-        $config = [
-            'server_url' => url('/'),
-            'api_token' => $shop->api_token,
-            'bw_printer' => '',
-            'color_printer' => '',
-            'photocopy_printer' => '',
-            'poll_interval_sec' => 3,
-            'auto_start' => true,
-            'minimize_to_tray' => true,
-        ];
-        $zip->addFromString('PrintSheba/config.json', json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-
-        // 4. Add Step-by-Step Instruction README
-        $readme = "========================================================\r\n" .
-                  "  PrintSheba (প্রিন্ট সেবা) - উইন্ডোজ এজেন্ট ইনস্টলেশন গাইড\r\n" .
-                  "  দোকানের নাম: " . $shop->name . "\r\n" .
-                  "========================================================\r\n\r\n" .
-                  "ধাপ ১: এই জিপ ফাইলটি আনজিপ (Extract) করুন।\r\n" .
-                  "ধাপ ২: ফোল্ডারের ভেতর থাকা 'PrintShebaAgent.exe' ফাইলে ডাবল ক্লিক করে ওপেন করুন।\r\n" .
-                  "       (যদি Windows SmartScreen 'Windows protected your PC' মেসেজ দেয়, তবে 'More info' -> 'Run anyway' বাটনে চাপ দিন)\r\n" .
-                  "ধাপ ৩: সফটওয়্যারটিতে আপনার সাদাকালো এবং রঙিন প্রিন্টার সিলেক্ট করে 'সেটিংস সেভ ও ক্লাউডে সিঙ্ক' বাটনে ক্লিক করুন।\r\n\r\n" .
-                  "অভিনন্দন! আপনার কম্পিউটার এখন ক্লাউডের সাথে সংযুক্ত। কাস্টমার QR কোড স্ক্যান করে প্রিন্ট অর্ডার দিলে কোনো ক্লিক ছাড়াই স্বয়ংক্রিয়ভাবে পেজ বের হবে।\r\n" .
-                  "সফটওয়্যারটি মিনিমাইজ করে রাখুন, এটি ব্যাকগ্রাউন্ডে ঘড়ির পাশে ট্রে আইকনে নীরবে কাজ করবে।\r\n\r\n" .
-                  "দোকানের API Token: " . $shop->api_token . "\r\n" .
-                  "সার্ভার URL: " . url('/') . "\r\n";
-        $zip->addFromString('PrintSheba/ব্যবহার_নির্দেশিকা.txt', $readme);
-
-        $zip->close();
-
-        return response()->download($tempZipPath, $zipFileName, [
-            'Content-Type' => 'application/zip',
-        ])->deleteFileAfterSend(true);
-    }
-
-    public function downloadAgentZipPublic($token)
-    {
-        $shop = Shop::where('api_token', $token)->firstOrFail();
-        $zipFileName = 'PrintSheba-Windows-Package-' . \Illuminate\Support\Str::slug($shop->name) . '.zip';
-        $tempZipPath = storage_path('app/' . uniqid('ps_pkg_') . '.zip');
-
-        $zip = new \ZipArchive();
-        if ($zip->open($tempZipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-            return response()->json(['error' => 'Failed to create zip package'], 500);
-        }
-
-        // 1. Add PrintShebaAgent.exe
-        $exePath = public_path('downloads/PrintShebaAgent.exe');
-        if (!file_exists($exePath)) {
-            $exePath = base_path('agent/PrintShebaAgent.exe');
-        }
-        if (file_exists($exePath)) {
-            $zip->addFile($exePath, 'PrintSheba/PrintShebaAgent.exe');
-        }
-
-        // 2. Add SumatraPDF.exe
-        $sumatraPath = public_path('downloads/SumatraPDF.exe');
-        if (!file_exists($sumatraPath)) {
-            $sumatraPath = base_path('agent/SumatraPDF.exe');
-        }
-        if (file_exists($sumatraPath)) {
-            $zip->addFile($sumatraPath, 'PrintSheba/SumatraPDF.exe');
-        }
-
-        // Add application icon
-        $iconPath = base_path('agent/app_icon.ico');
-        if (file_exists($iconPath)) {
-            $zip->addFile($iconPath, 'PrintSheba/app_icon.ico');
-        }
-
-        // 3. Add Shop-specific config.json
         $config = [
             'server_url' => url('/'),
             'api_token' => $shop->api_token,
@@ -455,14 +453,14 @@ class ShopController extends Controller
         }
 
         // Check ownership: current active shop OR user's own shop OR super admin
-        $isOwner = ((int) $job->shop_id === (int) $shop->id) || 
-                   ($user && Shop::where('id', $job->shop_id)->where('user_id', $user->id)->exists()) ||
-                   ($user && $user->shop && (int) $user->shop->id === (int) $job->shop_id) || 
-                   ($user && $user->isSuperAdmin()) ||
-                   (session('impersonator_id') !== null);
+        $isOwner = $this->mayManage($job->shop_id, $shop, $user);
 
         if (!$isOwner) {
             return back()->with('error', 'এই প্রিন্ট জবটি আপনার দোকানের নয়।');
+        }
+
+        if ($job->payment_status !== 'pending') {
+            return back()->with('error', "টোকেন #{$job->job_token} আগেই নিষ্পত্তি করা হয়েছে। আবার প্রিন্ট করতে রিপ্রিন্ট বাটন ব্যবহার করুন।");
         }
 
         $job->update([
@@ -483,23 +481,14 @@ class ShopController extends Controller
         }
 
         // Check ownership: current active shop OR user's own shop OR super admin
-        $isOwner = ((int) $job->shop_id === (int) $shop->id) || 
-                   ($user && Shop::where('id', $job->shop_id)->where('user_id', $user->id)->exists()) ||
-                   ($user && $user->shop && (int) $user->shop->id === (int) $job->shop_id) || 
-                   ($user && $user->isSuperAdmin()) ||
-                   (session('impersonator_id') !== null);
+        $isOwner = $this->mayManage($job->shop_id, $shop, $user);
 
         if (!$isOwner) {
             return back()->with('error', 'এই প্রিন্ট জবটি আপনার দোকানের নয়।');
         }
 
         // Verify that the file still exists on server disk before attempting to reprint
-        $storagePath = storage_path('app/public/' . $job->file_path);
-        if (!file_exists($storagePath)) {
-            $storagePath = storage_path('app/' . $job->file_path);
-        }
-
-        if ($job->is_deleted_from_disk || !file_exists($storagePath)) {
+        if ($job->is_deleted_from_disk || !PrintStorage::exists($job->file_path)) {
             $job->update([
                 'is_deleted_from_disk' => true,
                 'print_status' => 'failed',
@@ -522,11 +511,7 @@ class ShopController extends Controller
         $user = Auth::user();
 
         // Check ownership: current active shop OR user's own shop OR super admin
-        $isOwner = ((int) $job->shop_id === (int) $shop->id) || 
-                   ($user && Shop::where('id', $job->shop_id)->where('user_id', $user->id)->exists()) ||
-                   ($user && $user->shop && (int) $user->shop->id === (int) $job->shop_id) || 
-                   ($user && $user->isSuperAdmin()) ||
-                   (session('impersonator_id') !== null);
+        $isOwner = $this->mayManage($job->shop_id, $shop, $user);
 
         if (!$isOwner) {
             if ($request->expectsJson()) {
@@ -535,11 +520,12 @@ class ShopController extends Controller
             return back()->with('error', 'এই প্রিন্ট জবটি আপনার দোকানের নয়।');
         }
 
-        $reason = trim($request->input('cancel_reason', ''));
+        $reason = trim((string) $request->input('cancel_reason'));
         if (empty($reason) || $reason === 'other') {
-            $reason = trim($request->input('custom_reason', '')) ?: 'কাস্টমার দোকানে আসেননি / ক্যাশ দেননি';
+            $reason = trim((string) $request->input('custom_reason')) ?: 'কাস্টমার দোকানে আসেননি / ক্যাশ দেননি';
         }
 
+        $reason = Str::limit($reason, 240);
         $job->update([
             'payment_status' => 'cancelled',
             'print_status'   => 'cancelled',
@@ -576,14 +562,10 @@ class ShopController extends Controller
     {
         $shop = $this->getShop();
         $todayJobs = PrintJob::where('shop_id', $shop->id)->whereDate('created_at', today())->get();
-        $todayEarnings = $todayJobs->where('payment_status', 'paid')->sum('total_amount');
+        $todayEarnings = $this->todayEarnings($shop, $todayJobs);
         $todayPrintsCount = $todayJobs->where('print_status', 'printed')->count();
 
-        $pendingJobs = PrintJob::where('shop_id', $shop->id)
-            ->whereIn('print_status', ['queued', 'spooling'])
-            ->latest()
-            ->take(15)
-            ->get()
+        $pendingJobs = $this->unfinishedJobs($shop)
             ->map(function ($job) {
                 return [
                     'id' => $job->id,
@@ -596,9 +578,11 @@ class ShopController extends Controller
                     'total_pages' => $job->total_pages,
                     'total_amount' => $job->total_amount,
                     'payment_status' => $job->payment_status,
+                    'needs_review' => (bool) $job->needs_review,
                     'payment_method' => $job->payment_method,
                     'payment_trx_id' => $job->payment_trx_id,
                     'print_status' => $job->print_status,
+                    'cancel_reason' => $job->cancel_reason,
                     'pickup_reference' => $job->pickup_reference,
                     'is_office_job' => (bool) $job->is_office_job,
                     'approve_url' => route('shop.jobs.approve', $job),
@@ -686,10 +670,11 @@ class ShopController extends Controller
             'plan' => 'required|string|in:monthly_starter,yearly_pro,lifetime,office_basic_monthly,office_basic_yearly,office_corporate_yearly',
             'payment_method' => 'required|string|in:bkash,nagad,rocket',
             'sender_number' => ['required', 'string', 'regex:/^01[3-9]\d{8}$/'],
-            'transaction_id' => 'required|string|min:6|max:50',
+            'transaction_id' => ['required', 'string', 'min:6', 'max:50', 'regex:/^[A-Za-z0-9 _-]+$/'],
         ], [
             'sender_number.regex' => '১১ ডিজিটের সঠিক মোবাইল নম্বর প্রদান করুন (যেমন: 01712345678)।',
             'transaction_id.required' => 'পেমেন্ট ট্রানজেকশন আইডি (TrxID) দিন।',
+            'transaction_id.regex' => 'ট্রানজেকশন আইডিতে শুধু ইংরেজি অক্ষর ও সংখ্যা দিন।',
             'transaction_id.min' => 'সঠিক ট্রানজেকশন আইডি (কমপক্ষে ৬ ডিজিট/অক্ষর) দিন।',
         ]);
 
@@ -706,6 +691,10 @@ class ShopController extends Controller
 
         $cleanTrxId = strtoupper(str_replace(' ', '', trim($request->transaction_id)));
         $cleanSenderNumber = trim($request->sender_number);
+
+        if (ShopSubscription::where('transaction_id', $cleanTrxId)->where('status', '!=', 'rejected')->exists()) {
+            throw ValidationException::withMessages(['transaction_id' => 'এই TrxID দিয়ে ইতিমধ্যে একটি আবেদন জমা আছে।']);
+        }
 
         $subscription = ShopSubscription::create([
             'shop_id' => $shop->id,
@@ -783,11 +772,7 @@ class ShopController extends Controller
         $shop = $this->getShop();
         $user = Auth::user();
 
-        $isOwner = ((int) $job->shop_id === (int) $shop->id) || 
-                   ($user && Shop::where('id', $job->shop_id)->where('user_id', $user->id)->exists()) ||
-                   ($user && $user->shop && (int) $user->shop->id === (int) $job->shop_id) || 
-                   ($user && $user->isSuperAdmin()) ||
-                   (session('impersonator_id') !== null);
+        $isOwner = $this->mayManage($job->shop_id, $shop, $user);
 
         if (!$isOwner) {
             abort(403, 'অননুমোদিত অ্যাক্সেস');
@@ -828,51 +813,12 @@ class ShopController extends Controller
                 ->with('warning_alert', 'কোনো ফাইল শেয়ার করা হয়নি বা ফাইলটি লোড হতে সমস্যা হয়েছে। অনুগ্রহ করে সরাসরি ফাইল নির্বাচন করুন।');
         }
 
-        // Broad list of allowed document and image extensions
-        $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif', 'jfif', 'heic', 'heif', 'doc', 'docx', 'txt'];
-        $ext = strtolower($file->getClientOriginalExtension());
-
-        // WhatsApp / Android Gallery fallback: if original filename lacked extension, detect via MIME type
-        if (empty($ext) || !in_array($ext, $allowedExtensions)) {
-            $mime = strtolower($file->getMimeType() ?: '');
-            $mimeMap = [
-                'application/pdf' => 'pdf',
-                'image/jpeg' => 'jpg',
-                'image/jpg' => 'jpg',
-                'image/png' => 'png',
-                'image/webp' => 'webp',
-                'image/bmp' => 'bmp',
-                'image/x-ms-bmp' => 'bmp',
-                'image/gif' => 'gif',
-                'image/jfif' => 'jpg',
-                'image/heic' => 'heic',
-                'image/heif' => 'heif',
-                'application/msword' => 'doc',
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
-                'text/plain' => 'txt',
-            ];
-            if (isset($mimeMap[$mime])) {
-                $ext = $mimeMap[$mime];
-            } else {
-                $guessed = strtolower($file->guessExtension() ?: '');
-                if ($guessed) {
-                    $ext = $guessed;
-                }
-            }
-        }
-
-        if (!in_array($ext, $allowedExtensions)) {
+        $tempFileName = $this->storeTempUpload($file);
+        if (!$tempFileName) {
             return redirect()->route('shop.quick_print')
-                ->with('error_alert', 'অসমর্থিত ফাইল ফরম্যাট (.' . ($ext ?: 'unknown') . ')! শুধুমাত্র PDF, ছবি (JPG, PNG, WEBP) ও Word ফাইল প্রিন্ট করা যায়।');
+                ->with('error_alert', 'অসমর্থিত ফাইল! শুধুমাত্র ৫০ MB-এর মধ্যে PDF, ছবি (JPG, PNG, WEBP) ও Word ফাইল প্রিন্ট করা যায়।');
         }
-
-        $tempDir = storage_path('app/public/share_temp');
-        if (!file_exists($tempDir)) {
-            @mkdir($tempDir, 0777, true);
-        }
-
-        $tempFileName = 'share_' . time() . '_' . Str::random(10) . '.' . $ext;
-        $file->storeAs('share_temp', $tempFileName, 'public');
+        $ext = pathinfo($tempFileName, PATHINFO_EXTENSION);
 
         $originalName = $file->getClientOriginalName() ?: ('শেয়ারকৃত_ডকুমেন্ট_' . date('His'));
         if (!str_contains($originalName, '.')) {
@@ -890,6 +836,25 @@ class ShopController extends Controller
         ])->setStatusCode(303);
     }
 
+    /** Keep an upload until it is printed. Returns its name, or null when the type or size is not accepted. */
+    private function storeTempUpload(\Illuminate\Http\UploadedFile $file): ?string
+    {
+        // Name first, then content: phones often share files without an extension.
+        $ext = strtolower($file->getClientOriginalExtension());
+        if (!isset(self::UPLOAD_TYPES[$ext])) {
+            $ext = $this->inspector->extension($file);
+        }
+
+        if (!isset(self::UPLOAD_TYPES[$ext]) || $file->getSize() > 50 * 1024 * 1024) {
+            return null;
+        }
+
+        $name = 'share_' . time() . '_' . Str::random(10) . '.' . $ext;
+        $file->storeAs('share_temp', $name, PrintStorage::DISK);
+
+        return $name;
+    }
+
     /**
      * Dedicated stream route for temporary shared file preview
      * Ensures correct inline Content-Type header on all mobile & desktop browsers
@@ -897,15 +862,12 @@ class ShopController extends Controller
     public function previewTempFile($filename)
     {
         $cleanName = basename($filename);
-        $disk = Storage::disk('public');
-        $relativePath = 'share_temp/' . $cleanName;
+        $filePath = PrintStorage::path('share_temp/' . $cleanName);
+        $mime = self::UPLOAD_TYPES[strtolower(pathinfo($cleanName, PATHINFO_EXTENSION))] ?? null;
 
-        if (!$disk->exists($relativePath)) {
-            abort(404, 'ফাইল পাওয়া যায়নি বা মেয়াদ শেষ হয়ে গেছে।');
+        if (!$filePath || !$mime) {
+            abort(404, 'ফাইল পাওয়া যায়নি বা মেয়াদ শেষ হয়ে গেছে।');
         }
-
-        $filePath = $disk->path($relativePath);
-        $mime = $disk->mimeType($relativePath) ?: 'application/octet-stream';
 
         return response()->file($filePath, [
             'Content-Type' => $mime,
@@ -925,13 +887,11 @@ class ShopController extends Controller
         // Check if a direct file was dropped/uploaded to this page
         if ($request->isMethod('POST') && $request->hasFile('document')) {
             $file = $request->file('document');
-            $ext = strtolower($file->getClientOriginalExtension());
-            $tempDir = storage_path('app/public/share_temp');
-            if (!file_exists($tempDir)) {
-                @mkdir($tempDir, 0777, true);
+            $tempFileName = $file->isValid() ? $this->storeTempUpload($file) : null;
+            if (!$tempFileName) {
+                return redirect()->route('shop.quick_print')
+                    ->with('error_alert', 'অসমর্থিত ফাইল! শুধুমাত্র ৫০ MB-এর মধ্যে PDF, ছবি (JPG, PNG, WEBP) ও Word ফাইল প্রিন্ট করা যায়।');
             }
-            $tempFileName = 'share_' . time() . '_' . Str::random(10) . '.' . ($ext ?: 'pdf');
-            $file->storeAs('share_temp', $tempFileName, 'public');
             $originalName = $file->getClientOriginalName();
 
             return redirect()->route('shop.quick_print', [
@@ -945,26 +905,16 @@ class ShopController extends Controller
 
         $fileData = null;
         if ($tempFileName) {
-            $disk = Storage::disk('public');
-            $relativeTempPath = 'share_temp/' . $tempFileName;
-            if ($disk->exists($relativeTempPath)) {
-                $filePath = $disk->path($relativeTempPath);
+            $tempFileName = basename((string) $tempFileName);
+            $filePath = PrintStorage::path('share_temp/' . $tempFileName);
+            if ($filePath) {
                 $ext = strtolower(pathinfo($tempFileName, PATHINFO_EXTENSION));
-                $sizeBytes = $disk->size($relativeTempPath);
+                $sizeBytes = filesize($filePath);
                 $sizeFormatted = $sizeBytes >= 1048576 
                     ? round($sizeBytes / 1048576, 2) . ' MB' 
                     : round($sizeBytes / 1024, 1) . ' KB';
 
-                $totalPages = 1;
-                if ($ext === 'pdf') {
-                    try {
-                        $content = $disk->get($relativeTempPath);
-                        if (preg_match_all("/\/Type\s*\/Page\b/", $content, $matches)) {
-                            $detected = count($matches[0]);
-                            if ($detected > 0) $totalPages = $detected;
-                        }
-                    } catch (\Exception $e) {}
-                }
+                $totalPages = $this->inspector->pageCount($filePath, $ext) ?? 1;
 
                 $fileData = [
                     'temp_file' => $tempFileName,
@@ -1003,115 +953,86 @@ class ShopController extends Controller
             'document' => 'nullable|file|max:51200|mimes:pdf,doc,docx,jpg,jpeg,png,webp,bmp,gif',
             'color_mode' => 'required|in:bw,color,photocopy',
             'copies' => 'required|integer|min:1|max:100',
-            'paper_size' => 'nullable|string',
+            'original_name' => 'nullable|string|max:255',
+            'paper_size' => 'nullable|in:A4,Legal,Letter,4x6_passport',
             'is_duplex' => 'nullable',
-            'page_range' => 'nullable|string|max:50',
-            'printer_id' => 'nullable|exists:printers,id',
+            'page_range' => 'nullable|string|max:100',
+            'printer_id' => ['nullable', \Illuminate\Validation\Rule::exists('printers', 'id')->where('shop_id', $shop->id)],
             'customer_label' => 'nullable|string|max:100',
         ]);
 
-        $finalFileName = null;
-        $originalName = null;
-        $extension = null;
-        $totalPages = 1;
+        $baseName = 'shop_quick_' . time() . '_' . Str::random(8) . '.';
 
         if ($request->filled('scanned_image_data')) {
-            $base64 = $request->input('scanned_image_data');
-            if (preg_match('/^data:image\/(\w+);base64,/', $base64)) {
-                $base64 = substr($base64, strpos($base64, ',') + 1);
+            $imageData = base64_decode(Str::after($request->input('scanned_image_data'), ','), true);
+            if (!$imageData || !@getimagesizefromstring($imageData)) {
+                return back()->with('error_alert', 'স্ক্যান করা ছবিটি পড়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
             }
-            $imageData = base64_decode($base64);
-            if ($imageData !== false) {
-                $extension = 'jpg';
-                $originalName = 'Scanned_Doc_' . date('Ymd_His') . '.jpg';
-                $finalFileName = 'shop_quick_' . time() . '_' . Str::random(8) . '.jpg';
-                Storage::disk('public')->put('print_uploads/' . $finalFileName, $imageData);
-                $totalPages = 1;
-                session()->forget(['quick_print_temp_file', 'quick_print_original_name']);
-            }
+            $extension = 'jpg';
+            $originalName = 'Scanned_Doc_' . date('Ymd_His') . '.jpg';
+            $finalFileName = $baseName . $extension;
+            PrintStorage::disk()->put('print_uploads/' . $finalFileName, $imageData);
         } elseif ($request->hasFile('document')) {
             $file = $request->file('document');
-            $extension = strtolower($file->getClientOriginalExtension());
+            $extension = $this->inspector->extension($file);
             $originalName = $file->getClientOriginalName();
-            $finalFileName = 'shop_quick_' . time() . '_' . Str::random(8) . '.' . $extension;
-            $file->storeAs('print_uploads', $finalFileName, 'public');
-
-            if ($extension === 'pdf') {
-                try {
-                    $content = file_get_contents($file->getRealPath());
-                    if (preg_match_all("/\/Type\s*\/Page\b/", $content, $matches)) {
-                        $detected = count($matches[0]);
-                        if ($detected > 0) $totalPages = $detected;
-                    }
-                } catch (\Exception $e) {}
-            }
+            $finalFileName = $baseName . $extension;
+            $file->storeAs('print_uploads', $finalFileName, PrintStorage::DISK);
         } elseif ($request->filled('temp_file')) {
             $tempFile = basename($request->temp_file);
-            $disk = Storage::disk('public');
-            $relativeSource = 'share_temp/' . $tempFile;
-
-            if (!$disk->exists($relativeSource)) {
-                return back()->with('error_alert', 'শেয়ারকৃত ফাইলটির মেয়াদ শেষ হয়ে গেছে বা পাওয়া যায়নি। অনুগ্রহ করে ফাইলটি পুনরায় নির্বাচন করুন।');
-            }
-
             $extension = strtolower(pathinfo($tempFile, PATHINFO_EXTENSION));
-            $originalName = $request->input('original_name', 'Quick_Print_' . date('Ymd_His') . '.' . $extension);
-            $finalFileName = 'shop_quick_' . time() . '_' . Str::random(8) . '.' . $extension;
-            $relativeDest = 'print_uploads/' . $finalFileName;
+            $originalName = $request->input('original_name') ?: 'Quick_Print_' . date('Ymd_His') . '.' . $extension;
+            $finalFileName = $baseName . $extension;
 
-            $disk->move($relativeSource, $relativeDest);
-
-            $totalPages = (int) $request->input('detected_pages', 1);
-            if ($totalPages < 1) {
-                if ($extension === 'pdf' && $disk->exists($relativeDest)) {
-                    try {
-                        $content = $disk->get($relativeDest);
-                        if (preg_match_all("/\/Type\s*\/Page\b/", $content, $matches)) {
-                            $detected = count($matches[0]);
-                            if ($detected > 0) $totalPages = $detected;
-                        }
-                    } catch (\Exception $e) {}
-                }
+            if (!isset(self::UPLOAD_TYPES[$extension]) || !PrintStorage::move('share_temp/' . $tempFile, 'print_uploads/' . $finalFileName)) {
+                return back()->with('error_alert', 'শেয়ারকৃত ফাইলটির মেয়াদ শেষ হয়ে গেছে বা পাওয়া যায়নি। অনুগ্রহ করে ফাইলটি পুনরায় নির্বাচন করুন।');
             }
-            if ($totalPages < 1) $totalPages = 1;
-
-            session()->forget(['quick_print_temp_file', 'quick_print_original_name']);
         } else {
             return back()->with('error_alert', 'অনুগ্রহ করে প্রিন্ট করার জন্য একটি ফাইল দিন।');
+        }
+        session()->forget(['quick_print_temp_file', 'quick_print_original_name']);
+
+        $storedPath = 'print_uploads/' . $finalFileName;
+        $totalPages = $this->inspector->pageCount(PrintStorage::path($storedPath), $extension);
+
+        $pageRange = null;
+        if ($totalPages !== 1 && $rangeText = trim((string) $request->input('page_range'))) {
+            // An unreadable page count must not block the shopkeeper, so the range is only bounded when it is known.
+            $range = in_array($extension, ['doc', 'docx'], true) ? null : PageRange::parse($rangeText, $totalPages ?? 5000);
+            if (!$range) {
+                PrintStorage::delete($storedPath);
+                return back()->with('error_alert', 'পেজ রেঞ্জ সঠিক নয় (উদাহরণ: 1-3, 5)। ওয়ার্ড ফাইলে পেজ রেঞ্জ কাজ করে না। ফাইলটি আবার দিন।');
+            }
+            $pageRange = $range->value;
+            $totalPages = $range->count;
         }
 
         $copies = (int) $request->copies;
         $isDuplex = $request->boolean('is_duplex');
         $colorMode = $request->color_mode;
-        $paperSize = $request->input('paper_size', 'A4');
+        $paperSize = $request->input('paper_size') ?: 'A4';
         $customerLabel = $request->input('customer_label') ?: 'হোয়াটসঅ্যাপ / সরাসরি প্রিন্ট';
 
-        // Select printer (or fallback to primary/first)
-        $printerId = $request->printer_id;
-        if (!$printerId) {
-            $defaultPrinter = Printer::where('shop_id', $shop->id)->first();
-            $printerId = $defaultPrinter ? $defaultPrinter->id : null;
-        }
-
-        $jobToken = 'PS-SP-' . strtoupper(Str::random(6));
+        $jobToken = 'PS-SP-' . strtoupper(Str::random(8));
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
-            'printer_id' => $printerId,
+            // Empty means the agent routes by colour mode as configured on the shop's PC.
+            'printer_id' => $request->printer_id,
             'job_token' => $jobToken,
             'customer_name' => $customerLabel,
             'customer_phone' => null,
             'pickup_reference' => 'দোকানদার সরাসরি প্রিন্ট',
             'file_name' => $finalFileName,
-            'original_name' => $originalName,
-            'file_path' => 'print_uploads/' . $finalFileName,
+            'original_name' => Str::limit($originalName, 200, '…'),
+            'file_path' => $storedPath,
             'file_type' => $extension,
-            'total_pages' => $totalPages,
+            'total_pages' => $totalPages ?? 1,
             'copies' => $copies,
             'color_mode' => $colorMode,
             'is_duplex' => $isDuplex,
             'paper_size' => $paperSize,
-            'page_range' => $request->input('page_range'),
+            'page_range' => $pageRange,
             'total_amount' => 0.00,
             'payment_method' => 'cash',
             'payment_status' => 'paid',
@@ -1129,7 +1050,7 @@ class ShopController extends Controller
         $tempFile = $request->input('temp_file');
         if ($tempFile) {
             $cleanName = basename($tempFile);
-            Storage::disk('public')->delete('share_temp/' . $cleanName);
+            PrintStorage::delete('share_temp/' . $cleanName);
         }
         session()->forget(['quick_print_temp_file', 'quick_print_original_name']);
 
@@ -1161,8 +1082,8 @@ class ShopController extends Controller
             $query->whereMonth('created_at', now()->month)->whereYear('created_at', now()->year);
             $periodLabel = 'এই মাসের রিপোর্ট (' . now()->format('F Y') . ')';
         } elseif ($period === 'last_month') {
-            $query->whereMonth('created_at', now()->subMonth()->month)->whereYear('created_at', now()->subMonth()->year);
-            $periodLabel = 'গত মাসের রিপোর্ট (' . now()->subMonth()->format('F Y') . ')';
+            $query->whereMonth('created_at', now()->subMonthNoOverflow()->month)->whereYear('created_at', now()->subMonthNoOverflow()->year);
+            $periodLabel = 'গত মাসের রিপোর্ট (' . now()->subMonthNoOverflow()->format('F Y') . ')';
         } elseif ($period === 'custom' && $startDate && $endDate) {
             $query->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate);
             $periodLabel = 'তারিখ: ' . $startDate . ' থেকে ' . $endDate;
@@ -1211,7 +1132,7 @@ class ShopController extends Controller
         } elseif ($period === 'this_month') {
             $query->whereMonth('created_at', now()->month)->whereYear('created_at', now()->year);
         } elseif ($period === 'last_month') {
-            $query->whereMonth('created_at', now()->subMonth()->month)->whereYear('created_at', now()->subMonth()->year);
+            $query->whereMonth('created_at', now()->subMonthNoOverflow()->month)->whereYear('created_at', now()->subMonthNoOverflow()->year);
         } elseif ($period === 'custom' && $startDate && $endDate) {
             $query->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate);
         }
@@ -1219,7 +1140,10 @@ class ShopController extends Controller
         $jobs = $query->latest()->get();
         $fileName = 'PrintSheba-Report-' . Str::slug($shop->name) . '-' . date('Y-m-d') . '.csv';
 
-        $callback = function () use ($jobs, $shop) {
+        // Names come from customers; a leading = + - @ would run as a formula in Excel.
+        $safe = fn ($value) => preg_match('/^[=+\-@\t\r]./s', (string) $value) ? "'" . $value : $value;
+
+        $callback = function () use ($jobs, $shop, $safe) {
             $file = fopen('php://output', 'w');
             // Write UTF-8 BOM so Microsoft Excel renders Bengali characters correctly
             fputs($file, "\xEF\xBB\xBF");
@@ -1264,9 +1188,9 @@ class ShopController extends Controller
                     fputcsv($file, [
                         $job->job_token,
                         $job->created_at->format('d/m/Y h:i A'),
-                        $job->customer_name ?: 'অফিস কর্মী',
-                        $job->pickup_reference ?: '-',
-                        $job->original_name ?: $job->file_name,
+                        $safe($job->customer_name ?: 'অফিস কর্মী'),
+                        $safe($job->pickup_reference ?: '-'),
+                        $safe($job->original_name ?: $job->file_name),
                         $job->total_pages,
                         $job->copies,
                         $job->total_pages * $job->copies,
@@ -1279,15 +1203,15 @@ class ShopController extends Controller
                     fputcsv($file, [
                         $job->job_token,
                         $job->created_at->format('d/m/Y h:i A'),
-                        $job->pickup_reference ?: ($job->customer_name ?: 'কাস্টমার'),
-                        $job->original_name ?: $job->file_name,
+                        $safe($job->pickup_reference ?: ($job->customer_name ?: 'কাস্টমার')),
+                        $safe($job->original_name ?: $job->file_name),
                         $job->total_pages,
                         $job->copies,
                         $job->total_pages * $job->copies,
                         $job->color_mode === 'color' ? 'কালার' : 'সাদাকালো',
                         $job->is_duplex ? 'উভয় পাশ (Duplex)' : 'এক পাশ',
                         strtoupper($job->payment_method),
-                        $job->payment_trx_id ?: '-',
+                        $safe($job->payment_trx_id ?: '-'),
                         number_format($job->total_amount, 2),
                         $job->payment_status === 'paid' ? 'পরিশোধিত (PAID)' : 'অপেক্ষমান (PENDING)',
                         $job->print_status === 'printed' ? 'প্রিন্ট সম্পন্ন' : ($job->print_status === 'cancelled' ? 'বাতিল' : 'কিউতে আছে')
@@ -1328,8 +1252,8 @@ class ShopController extends Controller
             $query->whereMonth('created_at', now()->month)->whereYear('created_at', now()->year);
             $periodLabel = 'এই মাসের অডিট রিপোর্ট (' . now()->format('F Y') . ')';
         } elseif ($period === 'last_month') {
-            $query->whereMonth('created_at', now()->subMonth()->month)->whereYear('created_at', now()->subMonth()->year);
-            $periodLabel = 'গত মাসের অডিট রিপোর্ট (' . now()->subMonth()->format('F Y') . ')';
+            $query->whereMonth('created_at', now()->subMonthNoOverflow()->month)->whereYear('created_at', now()->subMonthNoOverflow()->year);
+            $periodLabel = 'গত মাসের অডিট রিপোর্ট (' . now()->subMonthNoOverflow()->format('F Y') . ')';
         } elseif ($period === 'custom' && $startDate && $endDate) {
             $query->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate);
             $periodLabel = 'তারিখ: ' . $startDate . ' থেকে ' . $endDate;

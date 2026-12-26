@@ -68,6 +68,14 @@
             </a>
         </div>
 
+        @if($errors->any())
+            <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+                @foreach($errors->all() as $error)
+                    <p class="font-bold">⚠️ {{ $error }}</p>
+                @endforeach
+            </div>
+        @endif
+
         @if(session('error_alert'))
             <div class="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start gap-3 shadow-sm">
                 <span class="text-xl leading-none">⚠️</span>

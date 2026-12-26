@@ -22,10 +22,10 @@ class BkashPgwService
             ? 'https://tokenized.sandbox.bka.sh/v1.2.0-beta' 
             : 'https://tokenized.pay.bka.sh/v1.2.0-beta';
 
-        $this->appKey = Setting::get('bkash_pgw_app_key', env('BKASH_APP_KEY', ''));
-        $this->appSecret = Setting::get('bkash_pgw_app_secret', env('BKASH_APP_SECRET', ''));
-        $this->username = Setting::get('bkash_pgw_username', env('BKASH_USERNAME', ''));
-        $this->password = Setting::get('bkash_pgw_password', env('BKASH_PASSWORD', ''));
+        $this->appKey = (string) Setting::get('bkash_pgw_app_key', config('services.bkash.app_key'));
+        $this->appSecret = (string) Setting::get('bkash_pgw_app_secret', config('services.bkash.app_secret'));
+        $this->username = (string) Setting::get('bkash_pgw_username', config('services.bkash.username'));
+        $this->password = (string) Setting::get('bkash_pgw_password', config('services.bkash.password'));
     }
 
     public static function isEnabled(): bool
@@ -43,7 +43,7 @@ class BkashPgwService
         }
 
         try {
-            $response = Http::withHeaders([
+            $response = Http::timeout(30)->withHeaders([
                 'Content-Type' => 'application/json',
                 'username' => $this->username,
                 'password' => $this->password,
@@ -76,7 +76,7 @@ class BkashPgwService
         }
 
         try {
-            $response = Http::withHeaders([
+            $response = Http::timeout(30)->withHeaders([
                 'Content-Type' => 'application/json',
                 'Authorization' => $idToken,
                 'X-APP-Key' => $this->appKey,
@@ -104,7 +104,8 @@ class BkashPgwService
 
             return ['status' => 'error', 'message' => 'বিকাশ সার্ভার রেসপন্স ত্রুটি: ' . $response->status()];
         } catch (\Throwable $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            Log::error('bKash create payment failed: ' . $e->getMessage());
+            return ['status' => 'error', 'message' => 'বিকাশ সার্ভারে সংযোগ করা যায়নি।'];
         }
     }
 
@@ -119,7 +120,7 @@ class BkashPgwService
         }
 
         try {
-            $response = Http::withHeaders([
+            $response = Http::timeout(30)->withHeaders([
                 'Content-Type' => 'application/json',
                 'Authorization' => $idToken,
                 'X-APP-Key' => $this->appKey,
@@ -127,23 +128,44 @@ class BkashPgwService
                 'paymentID' => $paymentId,
             ]);
 
-            if ($response->successful()) {
-                $data = $response->json();
-                if (isset($data['transactionStatus']) && $data['transactionStatus'] === 'Completed') {
-                    return [
-                        'status' => 'success',
-                        'trxID' => $data['trxID'],
-                        'amount' => (float) ($data['amount'] ?? 0),
-                        'customerMsisdn' => $data['customerMsisdn'] ?? null,
-                    ];
-                }
-                return ['status' => 'error', 'message' => $data['statusMessage'] ?? 'পেমেন্ট সফল হয়নি'];
+            $data = $response->json();
+            if (($data['transactionStatus'] ?? null) !== 'Completed') {
+                // A repeated callback cannot be executed twice, so ask bKash what became of it.
+                $data = $this->queryPayment($paymentId, $idToken) ?? $data;
             }
-
-            return ['status' => 'error', 'message' => 'এক্সিকিউট রেসপন্স ত্রুটি'];
         } catch (\Throwable $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            Log::warning('bKash execute failed, querying payment instead: ' . $e->getMessage());
+            $data = $this->queryPayment($paymentId, $idToken);
+        }
+
+        if (($data['transactionStatus'] ?? null) === 'Completed' && !empty($data['trxID'])) {
+            return [
+                'status' => 'success',
+                'trxID' => strtoupper($data['trxID']),
+                'amount' => (float) ($data['amount'] ?? 0),
+                'invoice' => $data['merchantInvoiceNumber'] ?? $data['merchantInvoice'] ?? null,
+                'customerMsisdn' => $data['customerMsisdn'] ?? null,
+            ];
+        }
+
+        return ['status' => 'error', 'message' => $data['statusMessage'] ?? 'পেমেন্ট সফল হয়নি'];
+    }
+
+    private function queryPayment(string $paymentId, string $idToken): ?array
+    {
+        try {
+            $response = Http::timeout(30)->withHeaders([
+                'Content-Type' => 'application/json',
+                'Authorization' => $idToken,
+                'X-APP-Key' => $this->appKey,
+            ])->post($this->baseUrl . '/tokenized/checkout/payment/status', [
+                'paymentID' => $paymentId,
+            ]);
+
+            return $response->successful() ? $response->json() : null;
+        } catch (\Throwable $e) {
+            Log::error('bKash payment query failed: ' . $e->getMessage());
+            return null;
         }
     }
 }
-

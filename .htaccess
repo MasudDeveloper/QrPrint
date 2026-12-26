@@ -1,19 +1,31 @@
+# The domain should point at the /public folder. This file is the safety net for
+# hosting where the whole project sits in the web root: nothing outside /public is served.
+
+Options -Indexes
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Prevent direct access to sensitive files and directories
-    RewriteRule ^(\.env|\.git|composer\.(json|lock)|package(-lock)?\.json|artisan|storage/logs/.*)$ - [F,L,NC]
+    # Dot files (.env, .git, ...) except /.well-known, which SSL certificates need
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
 
-    # Ensure requests are redirected to the /public directory seamlessly
+    # Project folders and files that must never be reachable
+    RewriteRule ^(agent|android|app|bootstrap|config|database|node_modules|python_api|remotion_marketing|resources|routes|scratch|storage|tests|vendor)(/|$) - [F,L,NC]
+    RewriteRule ^[^/]+\.(php|phar|json|lock|zip|sql|sqlite|log|md|xml|yml|yaml|js|mjs|ts|py|ps1|bat|pdf)$ public%{REQUEST_URI} [L,NC]
+    RewriteRule ^artisan$ - [F,L]
+
+    # Everything else is answered by /public
     RewriteCond %{REQUEST_URI} !^/public/
     RewriteRule ^(.*)$ public/$1 [L]
 </IfModule>
 
-# Disable Directory Browsing
-Options -Indexes
-
-# Block sensitive hidden files (.env, .git, etc.)
-<FilesMatch "^\.(env|git|editorconfig)">
-    Order allow,deny
-    Deny from all
+# Second lock, in case rewriting is switched off
+<FilesMatch "(^\.(env|git|editorconfig)|\.(sqlite|sql|log|lock|zip|py|cs|ps1|bat|md)$|^(artisan|composer\.json|package(-lock)?\.json|check_shops\.php)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
 </FilesMatch>

@@ -17,15 +17,29 @@ public class ApiClient {
 
     private static final String TAG = "PrintShebaApi";
 
+    static final String DEFAULT_SERVER_URL = "https://printsheba.mrdeveloper.xyz";
+
+    /** The shop token must not travel unencrypted, except to a development machine. */
+    static String secureUrl(String url) {
+        boolean isLocal = url.matches("http://(10\\.0\\.2\\.2|localhost|127\\.0\\.0\\.1)([:/].*)?");
+        return url.startsWith("http://") && !isLocal ? "https://" + url.substring(7) : url;
+    }
+
     public interface ApiCallback {
         void onSuccess(String response);
         void onError(String error);
     }
 
+    private static final int MAX_ATTEMPTS = 6;
+
     public static void postPayment(Context context, PaymentParser.ParsedPayment payment, ApiCallback callback) {
+        postPayment(context, payment, callback, 1);
+    }
+
+    private static void postPayment(Context context, PaymentParser.ParsedPayment payment, ApiCallback callback, int attempt) {
         new Thread(() -> {
             SharedPreferences prefs = context.getSharedPreferences("PrintShebaPrefs", Context.MODE_PRIVATE);
-            String serverUrl = prefs.getString("server_url", "http://10.0.2.2:8000");
+            String serverUrl = secureUrl(prefs.getString("server_url", DEFAULT_SERVER_URL));
             String apiToken = prefs.getString("api_token", "");
 
             if (apiToken.isEmpty()) {
@@ -69,8 +83,6 @@ public class ApiClient {
                 }
                 br.close();
 
-                Log.d(TAG, "Response [" + code + "]: " + response.toString());
-
                 if (code >= 200 && code < 300) {
                     if (callback != null) callback.onSuccess(response.toString());
                 } else {
@@ -79,6 +91,13 @@ public class ApiClient {
 
             } catch (Exception e) {
                 Log.e(TAG, "Network error: " + e.getMessage(), e);
+                if (attempt < MAX_ATTEMPTS) {
+                    // The customer has paid, so keep trying: 5, 10, 20, 40, 80 seconds.
+                    // The server ignores a payment it already has.
+                    android.os.SystemClock.sleep(5000L << (attempt - 1));
+                    postPayment(context, payment, callback, attempt + 1);
+                    return;
+                }
                 if (callback != null) callback.onError("নেটওয়ার্ক সমস্যা: " + e.getMessage());
             }
         }).start();
@@ -87,7 +106,7 @@ public class ApiClient {
     public static void sendHeartbeat(Context context, ApiCallback callback) {
         new Thread(() -> {
             SharedPreferences prefs = context.getSharedPreferences("PrintShebaPrefs", Context.MODE_PRIVATE);
-            String serverUrl = prefs.getString("server_url", "http://10.0.2.2:8000");
+            String serverUrl = secureUrl(prefs.getString("server_url", DEFAULT_SERVER_URL));
             String apiToken = prefs.getString("api_token", "");
 
             if (apiToken.isEmpty()) {

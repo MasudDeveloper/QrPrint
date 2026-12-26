@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.provider.Telephony;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
@@ -55,31 +56,15 @@ public class PaymentNotificationListenerService extends NotificationListenerServ
 
         // Merge text contents
         String fullMessage = (text + " " + bigText).trim();
-        String packageName = sbn.getPackageName() != null ? sbn.getPackageName().toLowerCase() : "";
+        String packageName = sbn.getPackageName();
 
-        // Check if package or sender is related to bKash, Nagad, or default SMS apps
-        boolean isFinancialOrSms = packageName.contains("bkash") ||
-                packageName.contains("nagad") ||
-                packageName.contains("mfs") ||
-                packageName.contains("telephony") ||
-                packageName.contains("messaging") ||
-                packageName.contains("mms") ||
-                packageName.contains("google.android.apps.messaging") ||
-                title.toLowerCase().contains("bkash") ||
-                title.toLowerCase().contains("nagad") ||
-                title.contains("16247") ||
-                title.contains("16167");
+        // Only the wallets' own apps and SMS from their official sender names count. Any other
+        // app or person could write a message that merely looks like a payment.
+        boolean isSmsApp = packageName != null && packageName.equals(Telephony.Sms.getDefaultSmsPackage(this));
+        String method = PaymentParser.officialMethod(packageName, isSmsApp, title);
+        if (method == null) return;
 
-        if (!isFinancialOrSms) {
-            // Also check if text has TrxID/TxnID keyword
-            if (!fullMessage.toLowerCase().contains("trxid") && !fullMessage.toLowerCase().contains("txnid")) {
-                return;
-            }
-        }
-
-        Log.d(TAG, "Notification received from [" + packageName + "] Title: " + title + " Text: " + fullMessage);
-
-        PaymentParser.ParsedPayment payment = PaymentParser.parse(title, fullMessage);
+        PaymentParser.ParsedPayment payment = PaymentParser.parse(method, fullMessage);
         if (payment.isValid) {
             Log.i(TAG, "Valid Payment Parsed from Notification: " + payment.toString());
 
@@ -120,6 +105,7 @@ public class PaymentNotificationListenerService extends NotificationListenerServ
 
     private void notifyUiUpdate() {
         Intent updateIntent = new Intent("com.mrdeveloper.printshebapayment.UPDATE_UI");
+        updateIntent.setPackage(getPackageName());
         sendBroadcast(updateIntent);
     }
 }

@@ -224,15 +224,21 @@
                                     <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold {{ $job->payment_status === 'paid' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20' }}">
                                         {{ $job->payment_status === 'paid' ? 'পরিশোধিত' : 'ক্যাশ/পেন্ডিং' }}
                                     </span>
+                                    @if($job->needs_review && $job->payment_status !== 'paid')
+                                        <span class="mt-1 inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-500/15 text-orange-300 border border-orange-500/30" title="সার্ভার এই ফাইলের পেজ গুনতে পারেনি। ফাইলটি দেখে পেজ ও বিল মিলিয়ে অনুমোদন দিন।">⚠️ পেজ যাচাই করুন ({{ $job->total_pages }} পেজ)</span>
+                                    @endif
                                     @if($job->payment_trx_id)
                                         <span class="text-[9px] text-slate-500 font-mono block mt-0.5">{{ $job->payment_trx_id }}</span>
                                     @endif
                                 </td>
                             @endif
                             <td class="px-6 py-4">
-                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold {{ $job->print_status === 'spooling' ? 'bg-rose-500/20 text-rose-400 animate-pulse border border-rose-500/30' : 'bg-blue-500/15 text-blue-400 border border-blue-500/20' }}">
-                                    {{ $job->print_status === 'spooling' ? 'স্পুল হচ্ছে...' : 'কিউতে আছে' }}
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold {{ $job->print_status === 'failed' ? 'bg-red-600 text-white' : ($job->print_status === 'spooling' ? 'bg-rose-500/20 text-rose-400 animate-pulse border border-rose-500/30' : 'bg-blue-500/15 text-blue-400 border border-blue-500/20') }}">
+                                    {{ $job->print_status === 'failed' ? 'প্রিন্ট ব্যর্থ' : ($job->print_status === 'spooling' ? 'স্পুল হচ্ছে...' : 'কিউতে আছে') }}
                                 </span>
+                                @if($job->print_status === 'failed')
+                                    <div class="mt-1 text-[10px] text-red-300 max-w-[180px]">{{ $job->cancel_reason }}</div>
+                                @endif
                             </td>
                             <td class="px-6 py-4 text-right">
                                 <div class="flex items-center justify-end gap-1.5">
@@ -249,7 +255,7 @@
                                             </button>
                                         </form>
 
-                                        <button type="button" onclick="openCancelModal({{ $job->id }}, '{{ $job->job_token }}', '{{ addslashes($job->original_name) }}', '{{ route('shop.jobs.cancel', $job) }}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="অর্ডার বাতিল করুন">
+                                        <button type="button" data-id="{{ $job->id }}" data-token="{{ $job->job_token }}" data-name="{{ $job->original_name }}" data-url="{{ route('shop.jobs.cancel', $job) }}" onclick="openCancelModal(this.dataset.id, this.dataset.token, this.dataset.name, this.dataset.url)" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="অর্ডার বাতিল করুন">
                                             <span>✕</span>
                                             <span>বাতিল</span>
                                         </button>
@@ -258,11 +264,11 @@
                                             @csrf
                                             <button type="submit" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1">
                                                 <span>🔄</span>
-                                                <span>{{ $job->print_status === 'spooling' ? 'রিসেট / রিট্রাই' : 'ফোর্স প্রিন্ট' }}</span>
+                                                <span>{{ $job->print_status === 'failed' ? 'আবার প্রিন্ট' : ($job->print_status === 'spooling' ? 'রিসেট / রিট্রাই' : 'ফোর্স প্রিন্ট') }}</span>
                                             </button>
                                         </form>
 
-                                        <button type="button" onclick="openCancelModal({{ $job->id }}, '{{ $job->job_token }}', '{{ addslashes($job->original_name) }}', '{{ route('shop.jobs.cancel', $job) }}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="প্রিন্ট বা স্পুলিং আটকে গেলে বাতিল করুন">
+                                        <button type="button" data-id="{{ $job->id }}" data-token="{{ $job->job_token }}" data-name="{{ $job->original_name }}" data-url="{{ route('shop.jobs.cancel', $job) }}" onclick="openCancelModal(this.dataset.id, this.dataset.token, this.dataset.name, this.dataset.url)" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="প্রিন্ট বা স্পুলিং আটকে গেলে বাতিল করুন">
                                             <span>✕</span>
                                             <span>বাতিল</span>
                                         </button>
@@ -588,11 +594,8 @@
     const csrfToken = '{{ csrf_token() }}';
     const isOfficeMode = {{ $shop->is_office_mode ? 'true' : 'false' }};
 
-    function escapeHtml(str) {
-        if (!str) return '';
-        const div = document.createElement('div');
-        div.textContent = str;
-        return div.innerHTML;
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     }
 
     function renderPendingRows(jobs) {
@@ -613,6 +616,7 @@
         let html = '';
         jobs.forEach(job => {
             const isSpooling = job.print_status === 'spooling';
+            const isFailed = job.print_status === 'failed';
             const isPaid = job.payment_status === 'paid';
             const isColor = job.color_mode === 'color';
             const isPhotocopy = job.color_mode === 'photocopy';
@@ -621,6 +625,7 @@
 
             const phoneHtml = (job.customer_phone && !isOfficeMode) ? `<span class="text-[10px] text-slate-500 font-mono">${escapeHtml(job.customer_phone)}</span>` : '';
             const trxHtml = (job.payment_trx_id && !isOfficeMode) ? `<span class="text-[9px] text-slate-500 font-mono block mt-0.5">${escapeHtml(job.payment_trx_id)}</span>` : '';
+            const reviewHtml = (job.needs_review && !isPaid) ? `<span class="mt-1 inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-500/15 text-orange-300 border border-orange-500/30" title="সার্ভার এই ফাইলের পেজ গুনতে পারেনি। ফাইলটি দেখে পেজ ও বিল মিলিয়ে অনুমোদন দিন।">⚠️ পেজ যাচাই করুন (${job.total_pages} পেজ)</span>` : '';
             const refBadge = job.pickup_reference ? `
                 <div class="mt-1">
                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${isOfficeMode ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'} font-bold text-[10px] border">
@@ -649,7 +654,7 @@
                             <span>ক্যাশ পেলাম / প্রিন্ট</span>
                         </button>
                     </form>
-                    <button type="button" onclick="openCancelModal(${job.id}, '${escapeHtml(job.job_token)}', '${escapeHtml(job.original_name)}', '${job.cancel_url}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="অর্ডার বাতিল করুন">
+                    <button type="button" data-id="${job.id}" data-token="${escapeHtml(job.job_token)}" data-name="${escapeHtml(job.original_name)}" data-url="${job.cancel_url}" onclick="openCancelModal(this.dataset.id, this.dataset.token, this.dataset.name, this.dataset.url)" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="অর্ডার বাতিল করুন">
                         <span>✕</span>
                         <span>বাতিল</span>
                     </button>
@@ -661,10 +666,10 @@
                         <input type="hidden" name="_token" value="${csrfToken}">
                         <button type="submit" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1">
                             <span>🔄</span>
-                            <span>${isSpooling ? 'রিসেট / রিট্রাই' : 'ফোর্স প্রিন্ট'}</span>
+                            <span>${isFailed ? 'আবার প্রিন্ট' : (isSpooling ? 'রিসেট / রিট্রাই' : 'ফোর্স প্রিন্ট')}</span>
                         </button>
                     </form>
-                    <button type="button" onclick="openCancelModal(${job.id}, '${escapeHtml(job.job_token)}', '${escapeHtml(job.original_name)}', '${job.cancel_url}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="প্রিন্ট বা স্পুলিং আটকে গেলে বাতিল করুন">
+                    <button type="button" data-id="${job.id}" data-token="${escapeHtml(job.job_token)}" data-name="${escapeHtml(job.original_name)}" data-url="${job.cancel_url}" onclick="openCancelModal(this.dataset.id, this.dataset.token, this.dataset.name, this.dataset.url)" class="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer" title="প্রিন্ট বা স্পুলিং আটকে গেলে বাতিল করুন">
                         <span>✕</span>
                         <span>বাতিল</span>
                     </button>
@@ -688,6 +693,7 @@
                         <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isPaid ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'}">
                             ${isPaid ? 'পরিশোধিত' : 'ক্যাশ/পেন্ডিং'}
                         </span>
+                        ${reviewHtml}
                         ${trxHtml}
                     </td>
                 `;
@@ -709,9 +715,10 @@
                     </td>
                     ${middleCols}
                     <td class="px-6 py-4">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isSpooling ? 'bg-rose-500/20 text-rose-400 animate-pulse border border-rose-500/30' : 'bg-blue-500/15 text-blue-400 border border-blue-500/20'}">
-                            ${isSpooling ? 'স্পুল হচ্ছে...' : 'কিউতে আছে'}
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${isFailed ? 'bg-red-600 text-white' : (isSpooling ? 'bg-rose-500/20 text-rose-400 animate-pulse border border-rose-500/30' : 'bg-blue-500/15 text-blue-400 border border-blue-500/20')}">
+                            ${isFailed ? 'প্রিন্ট ব্যর্থ' : (isSpooling ? 'স্পুল হচ্ছে...' : 'কিউতে আছে')}
                         </span>
+                        ${isFailed ? `<div class="mt-1 text-[10px] text-red-300 max-w-[180px]">${escapeHtml(job.cancel_reason)}</div>` : ''}
                     </td>
                     <td class="px-6 py-4 text-right">
                         ${actionHtml}
@@ -748,7 +755,8 @@
 
             let middleCols = '';
             if (isOfficeMode) {
-                const isColor = job.color_mode === 'color';
+                const colorBadgeClass = job.color_mode === 'color' ? 'bg-pink-500/10 text-pink-400 border border-pink-500/20' : (job.color_mode === 'photocopy' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 'bg-slate-800 text-slate-300');
+                const colorBadgeText = job.color_mode === 'color' ? 'কালার' : (job.color_mode === 'photocopy' ? 'ফটোকপি' : 'সাদাকালো');
                 middleCols = `
                     <td class="px-6 py-4 text-slate-300 font-medium">
                         <div>${escapeHtml(job.customer_name || 'অফিস কর্মী')}</div>

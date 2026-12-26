@@ -41,7 +41,7 @@
 
             <!-- Action Download Buttons -->
             <div class="flex flex-col gap-2.5 shrink-0 sm:w-72">
-                <a href="{{ route('agent_download_zip_public', $shop->api_token) }}" class="inline-flex items-center justify-center gap-2 px-6 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-600 text-white font-black text-sm shadow-xl shadow-emerald-500/30 transition-all hover:scale-105 text-center cursor-pointer">
+                <a href="{{ $packageUrl }}" class="inline-flex items-center justify-center gap-2 px-6 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-600 text-white font-black text-sm shadow-xl shadow-emerald-500/30 transition-all hover:scale-105 text-center cursor-pointer">
                     <span>📦 সম্পূর্ণ প্যাকেজ জিপ (ZIP) ডাউনলোড</span>
                 </a>
                 <span class="text-[10px] text-emerald-300 text-center font-bold">⭐ রেকমেন্ডেড (এজেন্ট + সাইলেন্ট প্রিন্টার ইঞ্জিন + রেডি কনফিগ)</span>
@@ -66,6 +66,10 @@
                     <div class="flex items-center justify-between gap-2 p-1.5 bg-slate-900 rounded-lg border border-slate-800">
                         <code class="text-[11px] font-mono {{ $shop->is_office_mode ? 'text-indigo-300' : 'text-rose-300' }} truncate select-all">{{ $shop->api_token }}</code>
                     </div>
+                    <form action="{{ route('shop.agent_token.regenerate') }}" method="POST" onsubmit="return confirm('নতুন টোকেন তৈরি করলে পুরোনো টোকেন সাথে সাথে বন্ধ হবে। উইন্ডোজ এজেন্ট ও অ্যান্ড্রয়েড অ্যাপে নতুন টোকেন বসাতে হবে। চালিয়ে যাবেন?')">
+                        @csrf
+                        <button type="submit" class="text-[10px] font-bold text-amber-400 hover:text-amber-300 cursor-pointer">🔁 টোকেন ফাঁস হয়ে থাকলে নতুন টোকেন তৈরি করুন</button>
+                    </form>
                 </div>
             </div>
         </div>

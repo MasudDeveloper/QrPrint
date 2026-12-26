@@ -1,3 +1,5 @@
+DirectoryIndex index.php
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes
@@ -6,8 +8,14 @@
     RewriteEngine On
 
     # 1. Force HTTPS Redirect (Live Production)
+    # THE_REQUEST keeps the address as typed, without the internal /public prefix.
     RewriteCond %{HTTPS} off
-    RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    RewriteCond %{THE_REQUEST} \s(/[^\s?]*)
+    RewriteRule ^ https://%{HTTP_HOST}%1 [L,R=301,NE]
+
+    # Uploaded and downloadable files are never run as code
+    RewriteRule ^(storage|downloads)/.*\.(php\d?|phtml|phar|cgi|pl|py)$ - [F,L,NC]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
@@ -19,8 +27,8 @@
 
     # Redirect Trailing Slashes If Not A Folder...
     RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteCond %{REQUEST_URI} (.+)/$
-    RewriteRule ^ %1 [L,R=301]
+    RewriteCond %{THE_REQUEST} \s(/[^\s?]*[^/\s?])/+[?\s]
+    RewriteRule ^ %1 [L,R=301,NE]
 
     # Send Requests To Front Controller...
     RewriteCond %{REQUEST_FILENAME} !-d

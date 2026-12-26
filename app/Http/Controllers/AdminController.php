@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Shop;
+use App\Models\ContactMessage;
 use App\Models\User;
 use App\Models\PrintJob;
 use App\Models\Setting;
@@ -14,6 +15,11 @@ use Illuminate\Support\Facades\Auth;
 
 class AdminController extends Controller
 {
+    private const PLANS = 'monthly_starter,yearly_pro,lifetime,office_basic_monthly,office_basic_yearly,office_corporate_yearly';
+
+    /** Settings whose stored value is never sent back to the browser. */
+    private const SECRET_SETTINGS = ['bkash_pgw_app_secret', 'bkash_pgw_password', 'mail_password'];
+
     public function dashboard()
     {
         $totalShops = Shop::count();
@@ -89,30 +95,29 @@ class AdminController extends Controller
         $bkashEnabled = (bool) Setting::get('bkash_pgw_enabled', false);
         $bkashSandbox = (bool) Setting::get('bkash_pgw_sandbox', true);
         $bkashAppKey = Setting::get('bkash_pgw_app_key', '');
-        $bkashAppSecret = Setting::get('bkash_pgw_app_secret', '');
         $bkashUsername = Setting::get('bkash_pgw_username', '');
-        $bkashPassword = Setting::get('bkash_pgw_password', '');
 
         // SMTP Mail Settings
-        $mailHost = Setting::get('mail_host', env('MAIL_HOST', 'smtp.gmail.com'));
-        $mailPort = Setting::get('mail_port', env('MAIL_PORT', '587'));
-        $mailUsername = Setting::get('mail_username', env('MAIL_USERNAME', ''));
-        $mailPassword = Setting::get('mail_password', env('MAIL_PASSWORD', ''));
-        $mailEncryption = Setting::get('mail_encryption', env('MAIL_ENCRYPTION', 'tls'));
-        $mailFromAddress = Setting::get('mail_from_address', env('MAIL_FROM_ADDRESS', 'noreply@printsheba.com'));
-        $mailFromName = Setting::get('mail_from_name', env('MAIL_FROM_NAME', 'PrintSheba'));
+        $mailHost = Setting::get('mail_host', config('mail.mailers.smtp.host'));
+        $mailPort = Setting::get('mail_port', config('mail.mailers.smtp.port'));
+        $mailUsername = Setting::get('mail_username', config('mail.mailers.smtp.username'));
+        $mailEncryption = Setting::get('mail_encryption', 'tls');
+        $mailFromAddress = Setting::get('mail_from_address', config('mail.from.address'));
+        $mailFromName = Setting::get('mail_from_name', config('mail.from.name'));
+
+        $savedSecrets = Setting::whereIn('key', self::SECRET_SETTINGS)->where('value', '!=', '')->pluck('key')->all();
 
         return view('admin.settings', compact(
             'videoUrl', 'videoTitle', 'hotline', 'email', 'developerUrl', 'adminBkash', 'adminNagad', 'adminRocket', 'paymentInstructions',
-            'bkashEnabled', 'bkashSandbox', 'bkashAppKey', 'bkashAppSecret', 'bkashUsername', 'bkashPassword',
-            'mailHost', 'mailPort', 'mailUsername', 'mailPassword', 'mailEncryption', 'mailFromAddress', 'mailFromName'
+            'bkashEnabled', 'bkashSandbox', 'bkashAppKey', 'bkashUsername', 'savedSecrets',
+            'mailHost', 'mailPort', 'mailUsername', 'mailEncryption', 'mailFromAddress', 'mailFromName'
         ));
     }
 
     public function updateSettings(Request $request)
     {
         $request->validate([
-            'homepage_video_url' => 'nullable|string',
+            'homepage_video_url' => 'nullable|url:http,https|max:500',
             'homepage_video_title' => 'nullable|string|max:255',
             'hotline_number' => 'nullable|string|max:30',
             'support_email' => 'nullable|string|email|max:100',
@@ -146,18 +151,22 @@ class AdminController extends Controller
         Setting::set('bkash_pgw_enabled', $request->boolean('bkash_pgw_enabled'));
         Setting::set('bkash_pgw_sandbox', $request->boolean('bkash_pgw_sandbox'));
         Setting::set('bkash_pgw_app_key', $request->bkash_pgw_app_key ?? '');
-        Setting::set('bkash_pgw_app_secret', $request->bkash_pgw_app_secret ?? '');
         Setting::set('bkash_pgw_username', $request->bkash_pgw_username ?? '');
-        Setting::set('bkash_pgw_password', $request->bkash_pgw_password ?? '');
 
         // SMTP Settings
         Setting::set('mail_host', $request->mail_host ?? '');
         Setting::set('mail_port', $request->mail_port ?? '587');
         Setting::set('mail_username', $request->mail_username ?? '');
-        Setting::set('mail_password', $request->mail_password ?? '');
         Setting::set('mail_encryption', $request->mail_encryption ?? 'tls');
         Setting::set('mail_from_address', $request->mail_from_address ?? 'noreply@printsheba.com');
         Setting::set('mail_from_name', $request->mail_from_name ?? 'PrintSheba');
+
+        // An empty secret field means "keep the saved one".
+        foreach (self::SECRET_SETTINGS as $key) {
+            if ($request->filled($key)) {
+                Setting::set($key, $request->input($key));
+            }
+        }
 
         return back()->with('success', 'সকল গ্লোবাল সেটিংস (ভিডিও, পেমেন্ট, বিকাশ গেটওয়ে ও ইমেইল SMTP) সফলভাবে আপডেট করা হয়েছে!');
     }
@@ -170,34 +179,15 @@ class AdminController extends Controller
 
         $targetEmail = $request->input('test_email');
 
-        $mailHost = Setting::get('mail_host', env('MAIL_HOST'));
-        $mailPort = Setting::get('mail_port', env('MAIL_PORT'));
-        $mailUsername = Setting::get('mail_username', env('MAIL_USERNAME'));
-        $mailPassword = Setting::get('mail_password', env('MAIL_PASSWORD'));
-        $mailEncryption = Setting::get('mail_encryption', env('MAIL_ENCRYPTION', 'tls'));
-        $fromAddress = Setting::get('mail_from_address', env('MAIL_FROM_ADDRESS', 'noreply@printsheba.com'));
-        $fromName = Setting::get('mail_from_name', env('MAIL_FROM_NAME', 'PrintSheba'));
-
-        if (empty($mailHost) || empty($mailUsername)) {
+        if (!Setting::get('mail_host') || !Setting::get('mail_username')) {
             return back()->with('error', 'প্রথমে SMTP হোস্ট এবং ইউজারনেম সংরক্ষণ করুন।');
         }
 
-        // Dynamically apply SMTP runtime configuration
-        config([
-            'mail.default' => 'smtp',
-            'mail.mailers.smtp.host' => $mailHost,
-            'mail.mailers.smtp.port' => (int) $mailPort,
-            'mail.mailers.smtp.username' => $mailUsername,
-            'mail.mailers.smtp.password' => $mailPassword,
-            'mail.mailers.smtp.encryption' => $mailEncryption,
-            'mail.from.address' => $fromAddress,
-            'mail.from.name' => $fromName,
-        ]);
+        // AppServiceProvider applies the saved SMTP settings to every mail the site sends.
 
         try {
-            \Illuminate\Support\Facades\Mail::raw("অভিনন্দন! আপনার PrintSheba SMTP ইমেইল কনফিগারেশন সফলভাবে কাজ করছে।\n\nতারিখ: " . now()->format('d M, Y h:i A') . "\nসার্ভার: " . url('/'), function ($message) use ($targetEmail, $fromAddress, $fromName) {
+            \Illuminate\Support\Facades\Mail::raw("অভিনন্দন! আপনার PrintSheba SMTP ইমেইল কনফিগারেশন সফলভাবে কাজ করছে।\n\nতারিখ: " . now()->format('d M, Y h:i A') . "\nসার্ভার: " . url('/'), function ($message) use ($targetEmail) {
                 $message->to($targetEmail)
-                    ->from($fromAddress, $fromName)
                     ->subject('PrintSheba – SMTP টেস্ট ইমেইল ভেরিফিকেশন');
             });
 
@@ -227,9 +217,9 @@ class AdminController extends Controller
     public function updateShopPlan(Request $request, Shop $shop)
     {
         $request->validate([
-            'action_type' => 'required|string', // set_plan, add_days, make_lifetime
-            'plan' => 'nullable|string',
-            'days' => 'nullable|integer|min:1',
+            'action_type' => 'required|in:set_plan,add_days,make_lifetime',
+            'plan' => 'required_if:action_type,set_plan|nullable|in:' . self::PLANS,
+            'days' => 'required_if:action_type,add_days|nullable|integer|min:1|max:3650',
         ]);
 
         if ($request->action_type === 'make_lifetime') {
@@ -299,6 +289,7 @@ class AdminController extends Controller
         ]);
         
         Auth::login($shop->user);
+        session()->regenerate();
 
         return redirect()->route('shop.dashboard')->with('success', "সুপার এডমিন হিসেবে আপনি '{$shop->name}' এর ড্যাশবোর্ডে প্রবেশ করেছেন।");
     }
@@ -314,6 +305,7 @@ class AdminController extends Controller
             if ($adminUser && $adminUser->isSuperAdmin()) {
                 session()->forget(['impersonator_id', 'impersonated_shop_id']);
                 Auth::login($adminUser);
+                session()->regenerate();
                 return redirect()->route('admin.shops')->with('success', 'সফলভাবে সুপার এডমিন ড্যাশবোর্ডে ফিরে এসেছেন।');
             }
         }
@@ -384,6 +376,11 @@ class AdminController extends Controller
             return back()->with('error', 'দোকান পাওয়া যায়নি।');
         }
 
+        // Claim the request first so that a double click cannot add the days twice.
+        if (!$this->closeSubscription($subscription, 'approved', $request->notes ?? 'সুপার এডমিন কর্তৃক অনুমোদিত')) {
+            return $this->subscriptionAlreadyClosed($request);
+        }
+
         // Apply duration based on requested plan
         if ($subscription->plan === 'lifetime') {
             $shop->update([
@@ -411,13 +408,6 @@ class AdminController extends Controller
             ]);
         }
 
-        $subscription->update([
-            'status' => 'approved',
-            'approved_at' => now(),
-            'approved_by' => Auth::id(),
-            'notes' => $request->notes ?? 'সুপার এডমিন কর্তৃক অনুমোদিত',
-        ]);
-
         $msg = "পেমেন্ট সফলভাবে অনুমোদিত হয়েছে এবং {$shop->name} এর প্যাকেজ সক্রিয় করা হয়েছে!";
         if ($request->expectsJson()) {
             return response()->json([
@@ -435,11 +425,9 @@ class AdminController extends Controller
      */
     public function rejectSubscription(Request $request, ShopSubscription $subscription)
     {
-        $subscription->update([
-            'status' => 'rejected',
-            'approved_by' => Auth::id(),
-            'notes' => $request->notes ?? 'পেমেন্ট ভেরিফাই করা সম্ভব হয়নি',
-        ]);
+        if (!$this->closeSubscription($subscription, 'rejected', $request->notes ?? 'পেমেন্ট ভেরিফাই করা সম্ভব হয়নি')) {
+            return $this->subscriptionAlreadyClosed($request);
+        }
 
         $msg = "সাবস্ক্রিপশন আবেদনটি বাতিল (Rejected) করা হয়েছে।";
         if ($request->expectsJson()) {
@@ -453,6 +441,32 @@ class AdminController extends Controller
         return back()->with('success', $msg);
     }
 
+    /** Move a request out of "pending"; false when somebody already did. */
+    private function closeSubscription(ShopSubscription $subscription, string $status, string $notes): bool
+    {
+        return ShopSubscription::whereKey($subscription->id)->where('status', 'pending')->update([
+            'status' => $status,
+            'approved_at' => $status === 'approved' ? now() : null,
+            'approved_by' => Auth::id(),
+            'notes' => $notes,
+        ]) === 1;
+    }
+
+    private function subscriptionAlreadyClosed(Request $request)
+    {
+        $message = 'এই আবেদনটি আগেই নিষ্পত্তি করা হয়েছে।';
+
+        return $request->expectsJson()
+            ? response()->json(['success' => false, 'message' => $message], 409)
+            : back()->with('error', $message);
+    }
+
+    public function contactMessages()
+    {
+        $messages = ContactMessage::latest()->paginate(25);
+        return view('admin.messages', compact('messages'));
+    }
+
     public function printJobs()
     {
         $jobs = PrintJob::with('shop')->latest()->paginate(25);
@@ -461,6 +475,10 @@ class AdminController extends Controller
 
     public function approvePayment(PrintJob $job)
     {
+        if ($job->payment_status !== 'pending') {
+            return back()->with('error', "টোকেন #{$job->job_token} আগেই নিষ্পত্তি করা হয়েছে। আবার প্রিন্ট করতে রিপ্রিন্ট বাটন ব্যবহার করুন।");
+        }
+
         $job->update([
             'payment_status' => 'paid',
             'print_status' => 'queued',
@@ -481,15 +499,15 @@ class AdminController extends Controller
 
     public function cancelJob(Request $request, PrintJob $job)
     {
-        $reason = trim($request->input('cancel_reason', ''));
+        $reason = trim((string) $request->input('cancel_reason'));
         if (empty($reason) || $reason === 'other') {
-            $reason = trim($request->input('custom_reason', '')) ?: 'অ্যাডমিন কর্তৃক বাতিল';
+            $reason = trim((string) $request->input('custom_reason')) ?: 'অ্যাডমিন কর্তৃক বাতিল';
         }
 
         $job->update([
             'payment_status' => 'cancelled',
             'print_status'   => 'cancelled',
-            'cancel_reason'  => $reason,
+            'cancel_reason'  => \Illuminate\Support\Str::limit($reason, 240),
             'cancelled_at'   => now(),
         ]);
 

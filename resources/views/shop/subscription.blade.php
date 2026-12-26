@@ -801,7 +801,7 @@
                             </td>
                             <td class="px-6 py-4 text-right">
                                 @if($sub->status === 'approved')
-                                    <button type="button" onclick="showInvoiceDirect('{{ 'PS-INV-' . str_pad($sub->id, 5, '0', STR_PAD_LEFT) }}', '{{ $sub->plan_name }}', '{{ $sub->amount }}', '{{ strtoupper($sub->payment_method) }}', '{{ $sub->transaction_id }}', '{{ $sub->sender_number }}', '{{ $sub->created_at->format('d M, Y') }}', '{{ $sub->approved_at ? $sub->approved_at->format('d M, Y') : $sub->created_at->format('d M, Y') }}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[11px] transition cursor-pointer">
+                                    <button type="button" data-invoice="{{ 'PS-INV-' . str_pad($sub->id, 5, '0', STR_PAD_LEFT) }}" data-plan="{{ $sub->plan_name }}" data-amount="{{ $sub->amount }}" data-method="{{ strtoupper($sub->payment_method) }}" data-trx="{{ $sub->transaction_id }}" data-sender="{{ $sub->sender_number }}" data-created="{{ $sub->created_at->format('d M, Y') }}" data-approved="{{ ($sub->approved_at ?? $sub->created_at)->format('d M, Y') }}" onclick="showInvoiceDirect(this.dataset.invoice, this.dataset.plan, this.dataset.amount, this.dataset.method, this.dataset.trx, this.dataset.sender, this.dataset.created, this.dataset.approved)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[11px] transition cursor-pointer">
                                         🧾 রসিদ
                                     </button>
                                 @else
@@ -1365,6 +1365,7 @@
             if (historyCount) historyCount.innerText = `${data.subscriptions_history.length} টি রেকর্ড`;
             if (data.subscriptions_history.length > 0) {
                 const isOffice = {{ $shop->is_office_mode ? 'true' : 'false' }};
+                const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
                 historyTbody.innerHTML = data.subscriptions_history.map(sub => {
                     const m = sub.payment_method;
                     const methodBadge = m === 'bkash'
@@ -1373,7 +1374,7 @@
                         ? '<span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 font-bold border border-amber-500/30">Nagad</span>'
                         : m === 'rocket'
                         ? '<span class="px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-400 font-bold border border-purple-500/30">Rocket</span>'
-                        : `<span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-bold">${m}</span>`;
+                        : `<span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-bold">${esc(m)}</span>`;
 
                     const statusBadge = sub.status === 'approved'
                         ? '<span class="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold text-[10px]">● অনুমোদিত (Active)</span>'
@@ -1382,17 +1383,17 @@
                         : '<span class="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold text-[10px] animate-pulse">⏳ পেন্ডিং (Verifying)</span>';
 
                     const receiptBtn = sub.status === 'approved'
-                        ? `<button type="button" onclick="showInvoiceDirect('${sub.invoice_no}', '${sub.plan_name}', '${sub.amount}', '${String(m).toUpperCase()}', '${sub.transaction_id}', '${sub.sender_number}', '${sub.created_date}', '${sub.approved_date}')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[11px] transition cursor-pointer">🧾 রসিদ</button>`
+                        ? `<button type="button" data-invoice="${esc(sub.invoice_no)}" data-plan="${esc(sub.plan_name)}" data-amount="${esc(sub.amount)}" data-method="${esc(m).toUpperCase()}" data-trx="${esc(sub.transaction_id)}" data-sender="${esc(sub.sender_number)}" data-created="${esc(sub.created_date)}" data-approved="${esc(sub.approved_date)}" onclick="showInvoiceDirect(this.dataset.invoice, this.dataset.plan, this.dataset.amount, this.dataset.method, this.dataset.trx, this.dataset.sender, this.dataset.created, this.dataset.approved)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[11px] transition cursor-pointer">🧾 রসিদ</button>`
                         : '<span class="text-slate-600 text-[11px]">—</span>';
 
                     return `<tr class="hover:bg-slate-800/40 transition-colors">
-                        <td class="px-6 py-4 text-slate-300 font-mono">${sub.created_at}</td>
-                        <td class="px-6 py-4 font-bold text-white">${sub.plan_name}</td>
-                        <td class="px-6 py-4 font-en font-bold text-emerald-400">৳ ${sub.amount_formatted}</td>
+                        <td class="px-6 py-4 text-slate-300 font-mono">${esc(sub.created_at)}</td>
+                        <td class="px-6 py-4 font-bold text-white">${esc(sub.plan_name)}</td>
+                        <td class="px-6 py-4 font-en font-bold text-emerald-400">৳ ${esc(sub.amount_formatted)}</td>
                         <td class="px-6 py-4 uppercase font-bold">${methodBadge}</td>
                         <td class="px-6 py-4">
-                            <div class="font-mono font-bold ${isOffice ? 'text-indigo-400' : 'text-rose-400'}">${sub.transaction_id}</div>
-                            <div class="text-[10px] text-slate-500 font-mono">${sub.sender_number}</div>
+                            <div class="font-mono font-bold ${isOffice ? 'text-indigo-400' : 'text-rose-400'}">${esc(sub.transaction_id)}</div>
+                            <div class="text-[10px] text-slate-500 font-mono">${esc(sub.sender_number)}</div>
                         </td>
                         <td class="px-6 py-4">${statusBadge}</td>
                         <td class="px-6 py-4 text-right">${receiptBtn}</td>

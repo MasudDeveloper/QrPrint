@@ -119,8 +119,8 @@
                 document.addEventListener('DOMContentLoaded', function() {
                     Swal.fire({
                         icon: 'error',
-                        title: 'পেমেন্ট ত্রুটি!',
-                        text: '{{ session('error_alert') }}',
+                        title: 'অর্ডারটি পাঠানো যায়নি',
+                        text: @js(session('error_alert')),
                         confirmButtonText: 'ঠিক আছে',
                         confirmButtonColor: '#e11d48',
                         background: '#ffffff',
@@ -130,6 +130,14 @@
                     });
                 });
             </script>
+        @endif
+
+        @if($errors->any())
+            <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+                @foreach($errors->all() as $error)
+                    <p class="font-bold">⚠️ {{ $error }}</p>
+                @endforeach
+            </div>
         @endif
 
         @if(!$isAgentOnline)
@@ -485,7 +493,9 @@
         }
 
         function handleCustomRangeInput() {
-            const val = document.getElementById('pageRangeInput').value.trim();
+            // Bengali digits are accepted too, as on the server.
+            const val = document.getElementById('pageRangeInput').value.trim()
+                .replace(/[০-৯]/g, d => d.charCodeAt(0) - 0x09E6).replace(/[–—]/g, '-');
             const rangeBadge = document.getElementById('rangeBadge');
             const totalPagesInput = document.getElementById('totalPages');
 
@@ -612,8 +622,9 @@
                     imgReader.readAsDataURL(file);
                     calculateBill();
                 } else {
-                    // Word or other documents
+                    // Word or other documents: the customer types the number of pages
                     detectedDocPages = 1;
+                    document.getElementById('docTotalPages').value = '';
                     document.getElementById('pageDetectBadge').classList.add('hidden');
                     document.getElementById('autoCountNotice').innerText = '';
                     pageIndicator.innerText = 'ডকুমেন্ট ফাইল';

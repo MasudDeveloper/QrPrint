@@ -361,13 +361,12 @@
                     <div class="space-y-2">
                         <label class="block text-xs font-bold text-slate-300">৬. প্রিন্টার নির্বাচন করুন</label>
                         <select name="printer_id" class="w-full bg-slate-950 border border-slate-800 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-emerald-500">
-                            @forelse($printers as $printer)
-                                <option value="{{ $printer->id }}" {{ $loop->first ? 'selected' : '' }}>
-                                    🖨️ {{ $printer->name }} ({{ $printer->model ?? 'Default' }})
+                            <option value="" selected>⚙️ অটো (এজেন্টে সেট করা সাদাকালো / রঙিন প্রিন্টার)</option>
+                            @foreach($printers as $printer)
+                                <option value="{{ $printer->id }}">
+                                    🖨️ {{ $printer->name }}{{ $printer->status === 'online' ? '' : ' (অফলাইন)' }}
                                 </option>
-                            @empty
-                                <option value="">ডিফল্ট প্রিন্টার (উইন্ডোজ এজেন্ট ডিফল্ট)</option>
-                            @endforelse
+                            @endforeach
                         </select>
                     </div>
 
@@ -591,10 +590,11 @@
             previewContent.innerHTML = `
                 <div class="text-center py-8 space-y-2">
                     <span class="text-4xl">📄</span>
-                    <p class="text-xs text-slate-300 font-bold">${file.name}</p>
+                    <p class="text-xs text-slate-300 font-bold" data-file-name></p>
                     <p class="text-[10px] text-slate-500">প্রিন্ট করার জন্য ফাইলটি প্রস্তুত</p>
                 </div>
             `;
+            previewContent.querySelector('[data-file-name]').textContent = file.name;
         }
     }
 

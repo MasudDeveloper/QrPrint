@@ -45,6 +45,11 @@ class User extends Authenticatable
         return $this->role === 'shop_owner';
     }
 
+    public function isSuspended(): bool
+    {
+        return $this->status === 'suspended';
+    }
+
     public function shop(): HasOne
     {
         return $this->hasOne(Shop::class);
