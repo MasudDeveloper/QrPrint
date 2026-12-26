@@ -18,7 +18,7 @@
                 </div>
 
                 <p class="text-slate-400 leading-relaxed text-xs max-w-sm">
-                    বাংলাদেশের সাইবার ক্যাফে, কম্পিউটার পয়েন্ট ও ফটোকপির দোকানের জন্য বিশেষায়িত অটোমেশন সফটওয়্যার। পেনড্রাইভ বা হোয়াটসঅ্যাপ ছাড়াই সেকেন্ডে পেজ বের করুন।
+                    বাংলাদেশের অফিস, সাইবার ক্যাফে, কম্পিউটার পয়েন্ট ও ফটোকপির দোকানের জন্য বিশেষায়িত অটোমেশন সফটওয়্যার। পেনড্রাইভ বা হোয়াটসঅ্যাপ ছাড়াই সেকেন্ডে পেজ বের করুন।
                 </p>
 
                 <!-- Live System Status Badge -->
@@ -41,6 +41,7 @@
                 </h3>
                 <ul class="space-y-2 text-xs text-slate-400">
                     <li><a href="/" class="hover:text-rose-400 transition-colors">হোমপেজ</a></li>
+                    <li><a href="{{ route('office') }}" class="hover:text-rose-400 transition-colors">অফিসের জন্য</a></li>
                     <li><a href="{{ route('features') }}" class="hover:text-rose-400 transition-colors">সকল ফিচারসমূহ</a></li>
                     <li><a href="{{ route('how_it_works') }}" class="hover:text-rose-400 transition-colors">কীভাবে কাজ করে</a></li>
                     <li><a href="{{ url('/#calculator') }}" class="hover:text-rose-400 transition-colors">আয়ের ক্যালকুলেটর</a></li>
@@ -49,7 +50,7 @@
                     <li><a href="{{ route('privacy_policy') }}" class="hover:text-rose-400 transition-colors">গোপনীয়তা নীতি (Privacy)</a></li>
                     <li><a href="{{ route('terms') }}" class="hover:text-rose-400 transition-colors">শর্তাবলি (Terms)</a></li>
                     <li><a href="{{ route('refund_policy') }}" class="hover:text-rose-400 transition-colors">রিফান্ড নীতি (Refund)</a></li>
-                    <li><a href="{{ route('login') }}" class="hover:text-rose-400 transition-colors font-bold text-slate-300">দোকানদার লগইন</a></li>
+                    <li><a href="{{ route('login') }}" class="hover:text-rose-400 transition-colors font-bold text-slate-300">লগইন</a></li>
                 </ul>
             </div>
 
@@ -142,7 +143,7 @@
             <div class="text-center sm:text-left">
                 <span>© ২০২৬ PrintSheba (প্রিন্ট সেবা). সর্বস্বত্ব সংরক্ষিত।</span>
                 <span class="hidden sm:inline"> • </span>
-                <span class="block sm:inline">মেড উইথ ❤️ সাইবার ক্যাফে ও প্রিন্টিং ব্যবসার জন্য।</span>
+                <span class="block sm:inline">মেড উইথ ❤️ অফিস ও প্রিন্টিং ব্যবসার জন্য।</span>
             </div>
 
             <div class="flex items-center gap-4 text-slate-400">

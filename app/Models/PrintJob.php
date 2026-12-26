@@ -74,4 +74,23 @@ class PrintJob extends Model
     {
         return $this->hasMany(Transaction::class);
     }
+
+    /** Sheets of paper used: two pages share a sheet when printed on both sides. */
+    public function sheetsUsed(): int
+    {
+        $sheetsPerCopy = $this->is_duplex ? (int) ceil($this->total_pages / 2) : (int) $this->total_pages;
+
+        return $sheetsPerCopy * (int) $this->copies;
+    }
+
+    public function printStatusLabel(): string
+    {
+        return match ($this->print_status) {
+            'printed' => 'প্রিন্ট সম্পন্ন',
+            'cancelled' => 'বাতিল',
+            'failed' => 'প্রিন্ট ব্যর্থ',
+            'spooling' => 'প্রিন্ট হচ্ছে',
+            default => 'কিউতে আছে',
+        };
+    }
 }

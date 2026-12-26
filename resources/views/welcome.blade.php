@@ -4,18 +4,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PrintSheba (প্রিন্ট সেবা) – সাইবার ক্যাফে ও প্রিন্ট শপের অটো প্রিন্ট সফটওয়্যার</title>
-    <meta name="description" content="সাইবার ক্যাফে ও কম্পিউটার দোকানের জন্য: কাস্টমার QR স্ক্যান করে ফাইল পাঠাবে, পেমেন্ট করবে, প্রিন্ট নিজে বের হবে। WhatsApp বা পেনড্রাইভ ছাড়াই দ্রুত প্রিন্ট।">
+    <title>PrintSheba (প্রিন্ট সেবা) – অফিস ও প্রিন্ট শপের অটো প্রিন্ট সফটওয়্যার</title>
+    <meta name="description" content="অফিসের কর্মীরা যার যার ডেস্ক থেকে প্রিন্ট দেবেন, কাগজের হিসাব থাকবে। দোকানে কাস্টমার QR স্ক্যান করে ফাইল ও পেমেন্ট দেবে, প্রিন্ট নিজে বের হবে।">
 
     <!-- Canonical & SEO Meta -->
     <link rel="canonical" href="{{ url('/') }}">
-    <meta name="keywords" content="PrintSheba, প্রিন্ট সেবা, সাইবার ক্যাফে সফটওয়্যার, অটো প্রিন্ট, QR প্রিন্ট, কম্পিউটার দোকান অটোমেশন, ডিজিটাল ফটোকপি">
+    <meta name="keywords" content="PrintSheba, প্রিন্ট সেবা, অফিস প্রিন্ট সফটওয়্যার, সাইবার ক্যাফে সফটওয়্যার, অটো প্রিন্ট, QR প্রিন্ট, কম্পিউটার দোকান অটোমেশন, ডিজিটাল ফটোকপি">
     <meta name="author" content="MR Developer">
 
     <!-- Open Graph / Facebook / WhatsApp -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="{{ url('/') }}">
-    <meta property="og:title" content="PrintSheba (প্রিন্ট সেবা) – সাইবার ক্যাফে ও প্রিন্ট শপের অটো প্রিন্ট সফটওয়্যার">
+    <meta property="og:title" content="PrintSheba (প্রিন্ট সেবা) – অফিস ও প্রিন্ট শপের অটো প্রিন্ট সফটওয়্যার">
     <meta property="og:description" content="কাস্টমার QR স্ক্যান করে ফাইল পাঠাবে, বিকাশ/নগদে পেমেন্ট করবে এবং প্রিন্ট নিজে নিজে বের হবে। পেনড্রাইভ বা হোয়াটসঅ্যাপ ছাড়াই নিরাপদ প্রিন্ট।">
     <meta property="og:image" content="{{ asset('icon-512.png') }}">
     <meta property="og:image:width" content="512">
@@ -209,10 +209,10 @@
         <div class="absolute top-1/4 right-1/4 w-[500px] h-[500px] bg-gradient-to-br from-pink-200/40 via-purple-200/30 to-transparent rounded-full blur-3xl pointer-events-none -z-10"></div>
         <div class="absolute top-1/3 left-10 w-[350px] h-[350px] bg-gradient-to-tr from-emerald-100/50 to-cyan-100/30 rounded-full blur-3xl pointer-events-none -z-10"></div>
 
-        <div class="max-w-7xl mx-auto grid lg:grid-cols-12 gap-12 items-center">
+        <div class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
 
             <!-- LEFT COLUMN: Typography & Value Proposition -->
-            <div class="lg:col-span-7 space-y-7 text-left">
+            <div class="lg:col-span-7 min-w-0 space-y-7 text-left">
 
                 <!-- Privacy Badge -->
                 <div class="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-slate-900 text-slate-100 text-xs font-medium shadow-md">
@@ -221,28 +221,22 @@
                     <span class="text-slate-300 text-[11px] hidden sm:inline">| প্রিন্ট হওয়ামাত্র সার্ভার ও পিসি থেকে ফাইল স্থায়ীভাবে ডিলিট</span>
                 </div>
 
-                <!-- Brand Sub-Badge -->
-                <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-white border border-slate-200 p-1.5 shadow-sm flex items-center justify-center">
-                        <svg class="w-6 h-6 text-rose-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2" />
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 14h12v8H6z" fill="#f43f5e" fill-opacity="0.2" />
-                        </svg>
-                    </div>
-                    <div>
-                        <span class="text-2xl font-black text-slate-900 font-en tracking-tight">
-                            Print<span class="text-rose-500">Sheba</span>
-                        </span>
-                        <span class="text-[11px] tracking-widest text-slate-400 font-bold block -mt-1 uppercase">
-                            — SCAN • UPLOAD • PAY • PRINT —
-                        </span>
-                    </div>
+                <!-- Who is it for: office or shop -->
+                <div class="grid grid-cols-2 gap-3 max-w-lg">
+                    <a href="{{ route('office') }}" class="rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-2 border-indigo-600 text-white p-4 shadow-lg shadow-indigo-600/20 transition-colors">
+                        <span class="block text-base sm:text-lg font-bold">অফিসের জন্য →</span>
+                        <span class="block text-xs sm:text-sm text-indigo-100 mt-0.5">৭ দিন ফ্রি, মাসে ৳৪৯৯ থেকে</span>
+                    </a>
+                    <a href="#features" class="rounded-2xl bg-white hover:bg-rose-50 text-slate-900 border-2 border-rose-500 p-4 transition-colors">
+                        <span class="block text-base sm:text-lg font-bold">দোকানের জন্য ↓</span>
+                        <span class="block text-xs sm:text-sm text-slate-600 mt-0.5">২৪ ঘণ্টা ফ্রি, মাসে ৳৯৯ থেকে</span>
+                    </a>
                 </div>
 
                 <!-- Bold Impactful Headlines (Fixed line-height & padding so Bangla matra/kaar never get clipped) -->
                 <div class="space-y-3 pt-1">
                     <h1 class="text-4xl sm:text-5xl lg:text-[54px] font-black text-slate-950 tracking-tight leading-[1.35] pt-1">
-                        কাস্টমারের মোবাইল থেকে
+                        যেকোনো মোবাইল বা পিসি থেকে
                     </h1>
                     <div>
                         <span class="inline-block text-4xl sm:text-5xl lg:text-[54px] font-black tracking-tight leading-[1.35] text-transparent bg-clip-text bg-gradient-to-r from-rose-500 via-pink-500 to-purple-600 pt-2 pb-3 pr-2">
@@ -252,7 +246,7 @@
                 </div>
 
                 <!-- Value Tagline with colorful dots -->
-                <div class="flex items-center gap-3 text-sm sm:text-base font-bold text-slate-700">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm sm:text-base font-bold text-slate-700">
                     <span>হোয়াটসঅ্যাপ নেই</span>
                     <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                     <span>পেনড্রাইভ নেই</span>
@@ -292,7 +286,7 @@
                             </svg>
                         </div>
                         <span class="text-xs font-black text-slate-900 mt-2 uppercase tracking-wider">৩. PAY</span>
-                        <span class="text-[10px] text-slate-500 font-semibold">বিকাশ / নগদ</span>
+                        <span class="text-[10px] text-slate-500 font-semibold">শুধু দোকানে</span>
                     </div>
 
                     <!-- Step 4: Auto Print -->
@@ -529,6 +523,23 @@
                     <span class="text-xs font-bold text-emerald-400">🇧🇩 Made in Bangladesh</span>
                 </div>
             </div>
+        </div>
+    </section>
+
+    <!-- OFFICE SECTION -->
+    <section id="office" class="scroll-mt-20 py-16 bg-indigo-950 text-white">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-2 gap-10 items-center">
+            <div class="space-y-5">
+                <h2 class="text-3xl sm:text-4xl font-bold leading-snug">অফিসের সবাই যার যার ডেস্ক থেকে প্রিন্ট দেবে</h2>
+                <p class="text-base text-indigo-200 leading-relaxed">পেনড্রাইভ লাগবে না, অন্যের পিসিও লাগবে না। কে কী প্রিন্ট করল আর কত কাগজ গেল, রিপোর্টে দেখবেন।</p>
+                <a href="{{ route('office') }}" class="inline-block px-7 py-4 rounded-2xl bg-white hover:bg-indigo-100 text-indigo-900 font-bold text-base transition-colors">অফিসের সুবিধা ও দাম দেখুন →</a>
+            </div>
+            <ul class="space-y-4 text-lg font-semibold">
+                <li class="flex gap-3"><span class="text-emerald-400">✓</span> কর্মীদের কোনো পেমেন্ট বা অ্যাপ লাগে না</li>
+                <li class="flex gap-3"><span class="text-emerald-400">✓</span> প্রতিটা প্রিন্টে নাম, ফাইল ও পাতার হিসাব</li>
+                <li class="flex gap-3"><span class="text-emerald-400">✓</span> মাসের রিপোর্ট এক্সেলে নামানো যায়</li>
+                <li class="flex gap-3"><span class="text-emerald-400">✓</span> ৭ দিন ফ্রি, এরপর মাসে ৳৪৯৯ থেকে</li>
+            </ul>
         </div>
     </section>
 
@@ -1392,7 +1403,7 @@
                         ⚡ এখনই শুরু করুন
                     </span>
                     <h2 class="text-3xl sm:text-4xl font-black text-white tracking-tight">
-                        আজই আপনার দোকানে <span class="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 to-pink-400">PrintSheba</span> চালু করুন!
+                        আজই আপনার অফিস বা দোকানে <span class="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 to-pink-400">PrintSheba</span> চালু করুন!
                     </h2>
                     <p class="text-slate-400 text-xs sm:text-sm leading-relaxed">
                         হোয়াটসঅ্যাপ জটলা, পেনড্রাইভের ভাইরাস আর বাকি টাকার ঝামেলা থেকে আজই মুক্তি পান। ফ্রি ট্রায়াল বা লাইভ ডেমো দেখতে এখনই আমাদের সাথে যোগাযোগ করুন।

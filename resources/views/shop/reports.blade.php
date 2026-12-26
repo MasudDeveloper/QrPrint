@@ -76,7 +76,7 @@
             <div class="p-5 rounded-3xl bg-slate-900/80 border border-indigo-900/40 space-y-1">
                 <span class="text-xs font-bold text-slate-400 block">মোট পেপার ব্যবহার (Sheets)</span>
                 <div class="text-2xl sm:text-3xl font-black text-indigo-400 font-en">{{ number_format($metrics['total_pages_printed']) }} <span class="text-sm font-normal text-slate-400">পাতা</span></div>
-                <span class="text-[10px] text-slate-500 block">সফলভাবে প্রিন্ট হওয়া মোট শিট</span>
+                <span class="text-[10px] text-slate-500 block">দুই পিঠে প্রিন্ট হলে ১টি কাগজ ধরা হয়েছে</span>
             </div>
 
             <!-- Total Office Tasks -->
@@ -119,15 +119,15 @@
         @else
             <!-- Cancelled Jobs -->
             <div class="p-5 rounded-3xl bg-slate-900/80 border border-slate-800 space-y-1">
-                <span class="text-xs font-bold text-slate-400 block">বাতিলকৃত প্রিন্ট টাস্ক</span>
-                <div class="text-2xl sm:text-3xl font-black text-rose-400 font-en">{{ $metrics['cancelled_jobs'] }} <span class="text-sm font-normal text-slate-400">টি</span></div>
-                <span class="text-[10px] text-slate-500 block">বাতিল বা ব্যর্থ হওয়া টাস্ক</span>
+                <span class="text-xs font-bold text-slate-400 block">বাতিল বা ব্যর্থ টাস্ক</span>
+                <div class="text-2xl sm:text-3xl font-black text-rose-400 font-en">{{ $metrics['cancelled_jobs'] + $metrics['failed_jobs'] }} <span class="text-sm font-normal text-slate-400">টি</span></div>
+                <span class="text-[10px] text-slate-500 block">বাতিল {{ $metrics['cancelled_jobs'] }} টি, ব্যর্থ {{ $metrics['failed_jobs'] }} টি</span>
             </div>
         @endif
 
         <!-- Color vs BW Breakdown -->
         <div class="p-5 rounded-3xl bg-slate-900/80 border border-slate-800 space-y-1">
-            <span class="text-xs font-bold text-slate-400 block">প্রিন্ট মোড বিভাজন</span>
+            <span class="text-xs font-bold text-slate-400 block">কোন মোডে কত প্রিন্ট হয়েছে</span>
             <div class="text-sm font-bold text-slate-200 pt-1 space-y-1">
                 <div class="flex justify-between">
                     <span class="text-slate-400">⚫ সাদাকালো জব:</span>
@@ -137,6 +137,12 @@
                     <span class="text-rose-400">🎨 রঙিন (Color):</span>
                     <span class="font-en text-rose-400 font-bold">{{ $metrics['color_jobs'] }} টি</span>
                 </div>
+                @if($metrics['photocopy_jobs'] > 0)
+                    <div class="flex justify-between">
+                        <span class="text-amber-400">ফটোকপি:</span>
+                        <span class="font-en text-amber-400 font-bold">{{ $metrics['photocopy_jobs'] }} টি</span>
+                    </div>
+                @endif
             </div>
         </div>
     </div>
@@ -185,7 +191,7 @@
                             </td>
                             <td class="px-5 py-4 font-mono font-bold text-slate-200">
                                 {{ $job->total_pages }} × {{ $job->copies }}
-                                <span class="text-[10px] text-slate-500 font-normal">({{ $job->total_pages * $job->copies }})</span>
+                                <span class="text-[10px] text-slate-500 font-normal">({{ $shop->is_office_mode ? $job->sheetsUsed() . ' কাগজ' : $job->total_pages * $job->copies }})</span>
                             </td>
                             <td class="px-5 py-4">
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $job->color_mode === 'color' ? 'bg-pink-500/10 text-pink-400 border border-pink-500/20' : ($job->color_mode === 'photocopy' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 'bg-slate-800 text-slate-300') }}">
@@ -219,9 +225,13 @@
                                     <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
                                         ✕ বাতিল
                                     </span>
+                                @elseif($job->print_status === 'failed')
+                                    <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-red-600 text-white">
+                                        {{ $job->printStatusLabel() }}
+                                    </span>
                                 @else
                                     <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                        ⏳ কিউতে আছে
+                                        ⏳ {{ $job->printStatusLabel() }}
                                     </span>
                                 @endif
                             </td>

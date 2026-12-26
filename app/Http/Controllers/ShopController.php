@@ -1099,11 +1099,14 @@ class ShopController extends Controller
             'total_revenue' => $allPeriodJobs->where('payment_status', 'paid')->sum('total_amount'),
             'cash_revenue' => $allPeriodJobs->where('payment_status', 'paid')->where('payment_method', 'cash')->sum('total_amount'),
             'digital_revenue' => $allPeriodJobs->where('payment_status', 'paid')->whereIn('payment_method', ['bkash', 'nagad'])->sum('total_amount'),
-            'total_pages_printed' => $allPeriodJobs->where('print_status', 'printed')->sum(fn($j) => $j->total_pages * $j->copies),
+            'total_pages_printed' => $allPeriodJobs->where('print_status', 'printed')->sum(fn($j) => $shop->is_office_mode ? $j->sheetsUsed() : $j->total_pages * $j->copies),
             'printed_jobs' => $allPeriodJobs->where('print_status', 'printed')->count(),
             'cancelled_jobs' => $allPeriodJobs->where('print_status', 'cancelled')->count(),
-            'bw_jobs' => $allPeriodJobs->where('color_mode', 'bw')->count(),
-            'color_jobs' => $allPeriodJobs->where('color_mode', 'color')->count(),
+            'failed_jobs' => $allPeriodJobs->where('print_status', 'failed')->count(),
+            // Only finished prints, so the three modes add up to printed_jobs.
+            'bw_jobs' => $allPeriodJobs->where('print_status', 'printed')->where('color_mode', 'bw')->count(),
+            'color_jobs' => $allPeriodJobs->where('print_status', 'printed')->where('color_mode', 'color')->count(),
+            'photocopy_jobs' => $allPeriodJobs->where('print_status', 'printed')->where('color_mode', 'photocopy')->count(),
         ];
 
         $jobs = $query->latest()->paginate(25)->withQueryString();
@@ -1193,11 +1196,11 @@ class ShopController extends Controller
                         $safe($job->original_name ?: $job->file_name),
                         $job->total_pages,
                         $job->copies,
-                        $job->total_pages * $job->copies,
-                        $job->color_mode === 'color' ? 'কালার' : 'সাদাকালো',
-                        $job->is_duplex ? 'উভয় পাশ (Duplex)' : 'এক পাশ',
+                        $job->sheetsUsed(),
+                        $job->color_mode === 'color' ? 'কালার' : ($job->color_mode === 'photocopy' ? 'ফটোকপি' : 'সাদাকালো'),
+                        $job->is_duplex ? 'উভয় পাশ (Duplex)' : 'এক পাশ',
                         $job->paper_size ?: 'A4',
-                        $job->print_status === 'printed' ? 'প্রিন্ট সম্পন্ন' : ($job->print_status === 'cancelled' ? 'বাতিল' : 'কিউতে আছে')
+                        $job->printStatusLabel()
                     ]);
                 } else {
                     fputcsv($file, [
@@ -1208,13 +1211,13 @@ class ShopController extends Controller
                         $job->total_pages,
                         $job->copies,
                         $job->total_pages * $job->copies,
-                        $job->color_mode === 'color' ? 'কালার' : 'সাদাকালো',
+                        $job->color_mode === 'color' ? 'কালার' : ($job->color_mode === 'photocopy' ? 'ফটোকপি' : 'সাদাকালো'),
                         $job->is_duplex ? 'উভয় পাশ (Duplex)' : 'এক পাশ',
                         strtoupper($job->payment_method),
                         $safe($job->payment_trx_id ?: '-'),
                         number_format($job->total_amount, 2),
                         $job->payment_status === 'paid' ? 'পরিশোধিত (PAID)' : 'অপেক্ষমান (PENDING)',
-                        $job->print_status === 'printed' ? 'প্রিন্ট সম্পন্ন' : ($job->print_status === 'cancelled' ? 'বাতিল' : 'কিউতে আছে')
+                        $job->printStatusLabel()
                     ]);
                 }
             }
@@ -1269,9 +1272,10 @@ class ShopController extends Controller
             'total_revenue' => $jobs->where('payment_status', 'paid')->sum('total_amount'),
             'cash_revenue' => $jobs->where('payment_status', 'paid')->where('payment_method', 'cash')->sum('total_amount'),
             'digital_revenue' => $jobs->where('payment_status', 'paid')->whereIn('payment_method', ['bkash', 'nagad'])->sum('total_amount'),
-            'total_pages_printed' => $jobs->where('print_status', 'printed')->sum(fn($j) => $j->total_pages * $j->copies),
+            'total_pages_printed' => $jobs->where('print_status', 'printed')->sum(fn($j) => $shop->is_office_mode ? $j->sheetsUsed() : $j->total_pages * $j->copies),
             'printed_jobs' => $jobs->where('print_status', 'printed')->count(),
             'cancelled_jobs' => $jobs->where('print_status', 'cancelled')->count(),
+            'failed_jobs' => $jobs->where('print_status', 'failed')->count(),
         ];
 
         return view('shop.report_print', compact('shop', 'jobs', 'metrics', 'periodLabel'));

@@ -58,8 +58,8 @@
                 <span class="text-xl font-black text-black font-en">{{ $metrics['printed_jobs'] }}</span>
             </div>
             <div>
-                <span class="text-[11px] font-bold text-slate-700 block">বাতিল টাস্ক</span>
-                <span class="text-xl font-black text-black font-en">{{ $metrics['cancelled_jobs'] }}</span>
+                <span class="text-[11px] font-bold text-slate-700 block">বাতিল / ব্যর্থ</span>
+                <span class="text-xl font-black text-black font-en">{{ $metrics['cancelled_jobs'] + $metrics['failed_jobs'] }}</span>
             </div>
         @else
             <div>
