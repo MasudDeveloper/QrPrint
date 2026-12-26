@@ -55,6 +55,7 @@ namespace PrintSheba
         public string customer_name { get; set; }
         public string pickup_reference { get; set; }
         public string page_range { get; set; }
+        public string target_printer { get; set; }
         public bool is_office_job { get; set; }
     }
 
@@ -116,9 +117,9 @@ namespace PrintSheba
         {
             try
             {
-                // Enable TLS 1.2 (SecurityProtocolType.Tls12 = 3072) & Trust HTTPS for production hosting
-                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls | SecurityProtocolType.Ssl3;
-                ServicePointManager.ServerCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => true;
+                // TLS 1.2 (SecurityProtocolType.Tls12 = 3072). Certificates are verified by Windows:
+                // the shop token and customers' documents travel over this connection.
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
             }
             catch { }
 
@@ -474,7 +475,7 @@ namespace PrintSheba
                 }
 
                 // 2. Select target printer
-                string targetPrinter = GetTargetPrinter(job.color_mode);
+                string targetPrinter = IsInstalledPrinter(job.target_printer) ? job.target_printer : GetTargetPrinter(job.color_mode);
                 Log(string.Format("🖨️ উইন্ডোজ স্পুলার ড্রাইভারে পাঠানো হচ্ছে ➔ \"{0}\" (কপি: {1})", targetPrinter, job.copies));
 
                 // Notify System Tray safely on UI thread
@@ -502,17 +503,6 @@ namespace PrintSheba
                 // 3. Print silently
                 bool printSuccess = ExecutePrint(localFilePath, targetPrinter, job);
 
-                // 4. Zero retention cleanup: Wipe file immediately
-                try
-                {
-                    if (File.Exists(localFilePath))
-                    {
-                        File.Delete(localFilePath);
-                        Log("🔒 জিরো-রিটেনশন প্রাইভেসি: কাস্টমারের লোকাল কপি স্থায়ীভাবে ডিলিট করা হয়েছে।");
-                    }
-                }
-                catch { }
-
                 if (printSuccess)
                 {
                     totalJobsPrinted += job.copies;
@@ -535,6 +525,29 @@ namespace PrintSheba
                 NotifyJobFailed(job.job_token, ex.Message);
                 Log("❌ ফাইল ডাউনলোড/প্রিন্ট ত্রুটি: " + ex.Message);
             }
+            finally
+            {
+                // Zero retention cleanup: also when printing failed
+                try
+                {
+                    if (File.Exists(localFilePath))
+                    {
+                        File.Delete(localFilePath);
+                        Log("🔒 জিরো-রিটেনশন প্রাইভেসি: কাস্টমারের লোকাল কপি স্থায়ীভাবে ডিলিট করা হয়েছে।");
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static bool IsInstalledPrinter(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (string printer in PrinterSettings.InstalledPrinters)
+            {
+                if (string.Equals(printer, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private string GetTargetPrinter(string colorMode)
@@ -657,6 +670,14 @@ namespace PrintSheba
             string ext = Path.GetExtension(filePath).ToLowerInvariant();
             int totalCopies = Math.Max(1, copies);
 
+            // The range becomes part of a command line, so nothing but page numbers may pass.
+            pageRange = (pageRange ?? "").Replace(" ", "");
+            if (pageRange.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(pageRange, @"^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$"))
+            {
+                Log("⚠️ পেজ রেঞ্জ সঠিক নয়, প্রিন্ট করা হয়নি: " + pageRange);
+                return false;
+            }
+
             // Word Documents: Use Microsoft Word COM Automation or Windows Native Print
             if (ext == ".doc" || ext == ".docx")
             {
@@ -721,7 +742,8 @@ namespace PrintSheba
                         string rangeLog = !string.IsNullOrEmpty(pageRange) ? string.Format(", পেজ রেঞ্জ: {0}", pageRange.Trim()) : "";
                         Log(string.Format("🚀 সুমাত্রা ইঞ্জিন দিয়ে প্রিন্ট হচ্ছে (মোড: {0}, {1}{2}, মোট কপি: {3})...", isDuplex ? "২-সাইড (Duplex)" : "১-সাইড (Simplex)", isColor ? "কালার" : "সাদাকালো", rangeLog, totalCopies));
 
-                        bool allCopiesSuccess = true;
+                        int copiesSent = 0;
+                        bool engineTimedOut = false;
                         // Sequential spooling per copy: guarantees 100% compatibility across all printer drivers (Canon LBP, HP, Epson, Brother)
                         // and ensures natural collated sets without driver hardware limitations
                         for (int c = 0; c < totalCopies; c++)
@@ -741,19 +763,20 @@ namespace PrintSheba
                             {
                                 if (p != null)
                                 {
-                                    bool exited = p.WaitForExit(30000);
-                                    if (exited)
-                                    {
-                                        if (p.ExitCode != 0)
-                                        {
-                                            Log("⚠️ সুমাত্রা রিটার্ন কোড: " + p.ExitCode);
-                                            allCopiesSuccess = false;
-                                        }
-                                    }
-                                    else
+                                    // Long documents take minutes to spool; a killed print is a failed print.
+                                    if (!p.WaitForExit(10 * 60 * 1000))
                                     {
                                         try { p.Kill(); } catch { }
+                                        engineTimedOut = true;
+                                        Log("⚠️ প্রিন্টার ১০ মিনিটেও সাড়া দেয়নি। প্রিন্টার চেক করুন।");
+                                        break;
                                     }
+                                    if (p.ExitCode != 0)
+                                    {
+                                        Log("⚠️ সুমাত্রা রিটার্ন কোড: " + p.ExitCode);
+                                        break;
+                                    }
+                                    copiesSent++;
                                 }
                             }
 
@@ -763,7 +786,14 @@ namespace PrintSheba
                             }
                         }
 
-                        if (allCopiesSuccess) return true;
+                        if (copiesSent == totalCopies) return true;
+
+                        // Trying another way now could print some pages twice, or pages nobody asked for.
+                        if (copiesSent > 0 || engineTimedOut || pageRange.Length > 0)
+                        {
+                            Log(string.Format("❌ {0} কপির মধ্যে {1} কপি প্রিন্টারে গেছে।", totalCopies, copiesSent));
+                            return false;
+                        }
                     }
                 }
 
@@ -881,24 +911,29 @@ namespace PrintSheba
         {
             ThreadPool.QueueUserWorkItem(o =>
             {
-                try
+                // Without this acknowledgement the server sends the job again, so keep trying.
+                for (int attempt = 1; attempt <= 6; attempt++)
                 {
-                    string url = config.server_url.TrimEnd('/') + "/api/agent/jobs/" + jobToken + "/printed";
-                    var request = (HttpWebRequest)WebRequest.Create(url);
-                    request.Method = "POST";
-                    request.Headers["X-Agent-Token"] = config.api_token;
-                    request.ContentType = "application/json";
-                    request.ContentLength = 0;
-                    request.Timeout = 5000;
-
-                    using (var response = (HttpWebResponse)request.GetResponse())
+                    try
                     {
-                        // Job acknowledged printed
+                        string url = config.server_url.TrimEnd('/') + "/api/agent/jobs/" + jobToken + "/printed";
+                        var request = (HttpWebRequest)WebRequest.Create(url);
+                        request.Method = "POST";
+                        request.Headers["X-Agent-Token"] = config.api_token;
+                        request.ContentType = "application/json";
+                        request.ContentLength = 0;
+                        request.Timeout = 15000;
+
+                        using (var response = (HttpWebResponse)request.GetResponse())
+                        {
+                            return; // Acknowledged
+                        }
                     }
-                }
-                catch (Exception ex)
-                {
-                    Log("⚠️ ক্লাউডে প্রিন্ট সম্পন্ন আপডেট দিতে সমস্যা: " + ex.Message);
+                    catch (Exception ex)
+                    {
+                        Log("⚠️ ক্লাউডে প্রিন্ট সম্পন্ন আপডেট দিতে সমস্যা: " + ex.Message);
+                    }
+                    Thread.Sleep(attempt * 3000);
                 }
             });
         }

@@ -8,7 +8,8 @@ use App\Models\Printer;
 use App\Models\PrintJob;
 use App\Services\SystemCrashLogger;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use App\Support\PrintStorage;
+use Illuminate\Support\Str;
 
 class AgentController extends Controller
 {
@@ -54,29 +55,24 @@ class AgentController extends Controller
             ], 403);
         }
 
-        // Auto-heal orphaned or stuck spooling jobs older than 5 minutes (re-queue them safely)
+        // Auto-heal orphaned or stuck spooling jobs (the agent may need minutes for a long document)
         PrintJob::where('shop_id', $shop->id)
             ->where('print_status', 'spooling')
-            ->where('updated_at', '<', now()->subMinutes(5))
+            ->where('updated_at', '<', now()->subMinutes(20))
             ->update([
                 'print_status' => 'queued',
             ]);
 
-        $candidateJobs = PrintJob::where('shop_id', $shop->id)
+        $candidateJobs = PrintJob::with('printer')->where('shop_id', $shop->id)
             ->where('payment_status', 'paid')
             ->where('print_status', 'queued')
             ->get();
 
         $validJobs = [];
         foreach ($candidateJobs as $job) {
-            $storagePath = storage_path('app/public/' . $job->file_path);
-            if (!file_exists($storagePath)) {
-                $storagePath = storage_path('app/' . $job->file_path);
-            }
-
             // If the file was deleted (zero retention or manual) or missing on disk,
             // immediately fail it so the agent won't loop on 404 or get stuck in spooling!
-            if ($job->is_deleted_from_disk || !file_exists($storagePath)) {
+            if ($job->is_deleted_from_disk || !PrintStorage::exists($job->file_path)) {
                 $job->update([
                     'is_deleted_from_disk' => true,
                     'print_status' => 'failed',
@@ -95,8 +91,13 @@ class AgentController extends Controller
                 continue;
             }
 
-            $job->update(['print_status' => 'spooling']);
-            $validJobs[] = $job;
+            // Claim the job in one statement: if two agents poll together only one gets it.
+            $claimed = PrintJob::whereKey($job->id)
+                ->where('print_status', 'queued')
+                ->update(['print_status' => 'spooling']);
+            if ($claimed) {
+                $validJobs[] = $job;
+            }
         }
 
         $data = collect($validJobs)->map(function ($job) {
@@ -114,6 +115,7 @@ class AgentController extends Controller
                 'customer_name' => $job->customer_name,
                 'pickup_reference' => $job->pickup_reference,
                 'is_office_job' => (bool) $job->is_office_job,
+                'target_printer' => $job->printer?->system_printer_name,
             ];
         });
 
@@ -141,8 +143,8 @@ class AgentController extends Controller
         ]);
 
         // Zero retention policy: Clean up temporary file
-        if ($job->file_path && Storage::disk('public')->exists($job->file_path)) {
-            Storage::disk('public')->delete($job->file_path);
+        PrintStorage::delete($job->file_path);
+        if (!PrintStorage::exists($job->file_path)) {
             $job->update(['is_deleted_from_disk' => true]);
         }
 
@@ -163,7 +165,7 @@ class AgentController extends Controller
             ->where('job_token', $jobToken)
             ->firstOrFail();
 
-        $errorReason = $request->input('error', 'প্রিন্টারে ফাইল পাঠানো ব্যর্থ হয়েছে');
+        $errorReason = Str::limit((string) $request->input('error') ?: 'প্রিন্টারে ফাইল পাঠানো ব্যর্থ হয়েছে', 240);
 
         $job->update([
             'print_status' => 'failed',
@@ -337,12 +339,9 @@ class AgentController extends Controller
             ->where('job_token', $jobToken)
             ->firstOrFail();
 
-        $storagePath = storage_path('app/public/' . $job->file_path);
-        if (!file_exists($storagePath)) {
-            $storagePath = storage_path('app/' . $job->file_path);
-        }
+        $storagePath = PrintStorage::path($job->file_path);
 
-        if (!file_exists($storagePath)) {
+        if (!$storagePath) {
             $job->update([
                 'is_deleted_from_disk' => true,
                 'print_status' => 'failed',

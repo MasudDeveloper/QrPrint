@@ -26,6 +26,12 @@ class SystemCrashLogger
         'credit_card',
         'cvv',
         'pin',
+        'app_key',
+        'image_data',
+        'cropped_data',
+        'shared_files',
+        'trx_id',
+        'transaction_id',
     ];
 
     /**
@@ -120,7 +126,7 @@ class SystemCrashLogger
         if (function_exists('request') && request()) {
             try {
                 $req = request();
-                $url = Str::limit($req->fullUrl(), 1000);
+                $url = Str::limit(self::maskUrl($req), 1000);
                 $method = $req->method();
                 $ip = $req->ip();
                 $userAgent = Str::limit($req->userAgent(), 500);
@@ -148,7 +154,7 @@ class SystemCrashLogger
                         $shopId = session('shop_id');
                     } elseif ($req->header('X-Agent-Token')) {
                         $token = $req->header('X-Agent-Token');
-                        $shop = Shop::where('agent_token', $token)->first();
+                        $shop = Shop::where('api_token', $token)->first();
                         if ($shop) {
                             $shopId = $shop->id;
                         }
@@ -210,6 +216,20 @@ class SystemCrashLogger
         ]);
     }
 
+    /** The path without secrets: reset links and similar carry a token in the URL. */
+    protected static function maskUrl(\Illuminate\Http\Request $request): string
+    {
+        $url = $request->url();
+        foreach ($request->route()?->parameters() ?? [] as $name => $value) {
+            if ($name === 'token' && is_string($value)) {
+                $url = str_replace($value, '[REDACTED]', $url);
+            }
+        }
+        $query = self::sanitizeInputs($request->query());
+
+        return $query ? $url . '?' . urldecode(http_build_query($query)) : $url;
+    }
+
     /**
      * Recursively mask sensitive fields.
      */
@@ -217,7 +237,7 @@ class SystemCrashLogger
     {
         $sanitized = [];
         foreach ($inputs as $key => $value) {
-            $lowerKey = strtolower($key);
+            $lowerKey = strtolower((string) $key);
             $isSensitive = false;
             foreach (self::$sensitiveKeys as $pattern) {
                 if (str_contains($lowerKey, $pattern)) {
@@ -231,7 +251,7 @@ class SystemCrashLogger
             } elseif (is_array($value)) {
                 $sanitized[$key] = self::sanitizeInputs($value);
             } else {
-                $sanitized[$key] = $value;
+                $sanitized[$key] = is_string($value) ? Str::limit($value, 2000) : (is_object($value) ? get_class($value) : $value);
             }
         }
         return $sanitized;

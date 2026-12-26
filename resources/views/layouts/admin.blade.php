@@ -95,6 +95,12 @@
                     <span>সকল প্রিন্ট টাস্ক (Jobs)</span>
                 </a>
 
+                <a href="{{ route('admin.messages') }}" 
+                   class="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition-all duration-200 {{ request()->routeIs('admin.messages') ? 'bg-gradient-to-r from-rose-600 to-rose-700 text-white shadow-lg shadow-rose-600/30' : 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+                    <span class="text-lg">✉️</span>
+                    <span>যোগাযোগ বার্তা</span>
+                </a>
+
                 <a href="{{ route('admin.settings') }}" 
                    class="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition-all duration-200 {{ request()->routeIs('admin.settings') ? 'bg-gradient-to-r from-rose-600 to-rose-700 text-white shadow-lg shadow-rose-600/30' : 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
                     <span class="text-lg">🎬</span>
@@ -186,6 +192,7 @@
                                 </span>
                             </a>
                             <a href="{{ route('admin.jobs') }}" class="block px-3.5 py-2.5 rounded-xl text-sm font-semibold {{ request()->routeIs('admin.jobs') ? 'bg-rose-600 text-white' : 'text-slate-300 hover:bg-slate-800' }}">📄 সকল প্রিন্ট টাস্ক</a>
+                            <a href="{{ route('admin.messages') }}" class="block px-3.5 py-2.5 rounded-xl text-sm font-semibold {{ request()->routeIs('admin.messages') ? 'bg-rose-600 text-white' : 'text-slate-300 hover:bg-slate-800' }}">✉️ যোগাযোগ বার্তা</a>
                             <a href="{{ route('admin.settings') }}" class="block px-3.5 py-2.5 rounded-xl text-sm font-semibold {{ request()->routeIs('admin.settings') ? 'bg-rose-600 text-white' : 'text-slate-300 hover:bg-slate-800' }}">🎬 ভিডিও ও সাইট সেটিংস</a>
                             <a href="{{ route('admin.logs') }}" class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold {{ request()->routeIs('admin.logs*') ? 'bg-rose-600 text-white' : 'text-slate-300 hover:bg-slate-800' }}">
                                 <span>⚠️ এরর ও ক্র্যাশ লগ</span>

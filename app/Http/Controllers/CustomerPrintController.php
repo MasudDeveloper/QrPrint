@@ -4,47 +4,28 @@ namespace App\Http\Controllers;
 
 use App\Models\Shop;
 use App\Models\PrintJob;
+use App\Services\DocumentInspector;
+use App\Services\JobPaymentService;
+use App\Services\NidPdfService;
+use App\Support\PageRange;
+use App\Support\PrintStorage;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class CustomerPrintController extends Controller
 {
-    /**
-     * Parse human-entered page range string (e.g. "1-5, 8, 11-14") and count unique valid pages.
-     */
-    public static function parsePageRangeCount(string $range, int $maxPages = 9999): int
-    {
-        $range = trim($range);
-        if (empty($range)) {
-            return $maxPages;
-        }
+    private const PAPER_SIZES = 'A4,Legal,Letter,4x6_passport';
 
-        $pages = [];
-        $parts = explode(',', $range);
-        foreach ($parts as $part) {
-            $part = trim($part);
-            if (str_contains($part, '-')) {
-                $sub = explode('-', $part);
-                if (count($sub) === 2) {
-                    $start = max(1, (int)trim($sub[0]));
-                    $end = min($maxPages, (int)trim($sub[1]));
-                    if ($start <= $end) {
-                        for ($i = $start; $i <= $end; $i++) {
-                            $pages[$i] = true;
-                        }
-                    }
-                }
-            } else {
-                $p = (int)$part;
-                if ($p >= 1 && $p <= $maxPages) {
-                    $pages[$p] = true;
-                }
-            }
-        }
+    private const CLOSED_NID = 'এই দোকানে এনআইডি প্রিন্ট সেবাটি বর্তমানে বন্ধ রয়েছে।';
 
-        return count($pages) > 0 ? count($pages) : 1;
+    public function __construct(
+        private readonly DocumentInspector $inspector,
+        private readonly JobPaymentService $payments,
+    ) {
     }
 
     public function showUploadPage($slug)
@@ -68,160 +49,87 @@ class CustomerPrintController extends Controller
             return response()->view('customer.shop_closed', compact('shop'), 403);
         }
 
+        if ($shop->is_office_mode) {
+            return redirect()->route('customer.office_upload', $slug);
+        }
+
         $request->validate([
             'document' => 'required|file|max:51200|mimes:pdf,doc,docx,jpg,jpeg,png',
             'color_mode' => 'required|in:bw,color,photocopy',
             'is_duplex' => 'nullable',
             'copies' => 'required|integer|min:1|max:100',
-            'paper_size' => 'nullable|string',
+            'total_pages' => 'nullable|integer|min:1|max:5000',
+            'doc_total_pages' => 'nullable|integer|min:1|max:5000',
+            'page_range' => 'nullable|string|max:100',
+            'paper_size' => 'nullable|in:' . self::PAPER_SIZES,
+            'customer_name' => 'nullable|string|max:100',
             'pickup_reference' => 'nullable|string|max:100',
             'payment_method' => 'required|in:bkash,nagad,cash',
             'payment_trx_id' => 'nullable|string|max:50',
             'customer_phone' => 'nullable|string|max:20',
         ]);
 
-        $file = $request->file('document');
-        $originalName = $file->getClientOriginalName();
-        $extension = $file->getClientOriginalExtension();
-        $mime = $file->getClientMimeType();
-
-        // Detect pages: if user sent page count, take it; if PDF, parse page count as server-side verification
-        $rawDocPages = (int) ($request->input('doc_total_pages', $request->input('total_pages', 1)));
-        $totalPages = (int) ($request->input('total_pages', 1));
-        if (strtolower($extension) === 'pdf') {
-            try {
-                $content = file_get_contents($file->getRealPath());
-                $matches = [];
-                // Count pages using PDF /Type /Page pattern or Count
-                if (preg_match_all("/\/Type\s*\/Page\b/", $content, $matches)) {
-                    $detectedPages = count($matches[0]);
-                    if ($detectedPages > 0) {
-                        $rawDocPages = $detectedPages;
-                        $totalPages = $detectedPages;
-                    }
-                }
-            } catch (\Exception $e) {
-                // Keep user input or default
-            }
-        }
-        if ($rawDocPages < 1) $rawDocPages = 1;
-
-        // Process custom page_range if provided (e.g. "1-5, 8")
-        $pageRange = trim($request->input('page_range', ''));
-        if (!empty($pageRange)) {
-            $rangeCount = self::parsePageRangeCount($pageRange, $rawDocPages);
-            if ($rangeCount > 0) {
-                $totalPages = $rangeCount;
-            }
-        }
-        if ($totalPages < 1) $totalPages = 1;
+        $this->ensureModeIsOffered($shop, $request->color_mode);
+        $document = $this->inspectDocument($request, $request->file('document'));
 
         $copies = (int) $request->copies;
-        $isDuplex = $request->boolean('is_duplex');
+        $isDuplex = $request->boolean('is_duplex') && $shop->has_duplex_print;
         $colorMode = $request->color_mode;
-        $paperSize = $request->input('paper_size', 'A4');
+        $paperSize = $request->input('paper_size') ?: 'A4';
 
-        // Calculate rate
         if ($paperSize === '4x6_passport') {
-            $totalAmount = $shop->rate_photo_passport * $copies;
+            if (!$shop->has_passport_photo) {
+                throw ValidationException::withMessages(['paper_size' => 'এই দোকানে পাসপোর্ট ছবি প্রিন্ট সেবাটি বন্ধ রয়েছে।']);
+            }
+            $unitRate = $shop->rate_photo_passport;
+        } elseif ($colorMode === 'photocopy') {
+            $unitRate = $isDuplex ? ($shop->rate_photocopy_double / 2) : $shop->rate_photocopy_single;
+        } elseif ($colorMode === 'bw') {
+            $unitRate = $isDuplex ? ($shop->rate_bw_double / 2) : $shop->rate_bw_single;
         } else {
-            if ($colorMode === 'photocopy') {
-                $unitRate = $isDuplex ? ($shop->rate_photocopy_double / 2) : $shop->rate_photocopy_single;
-            } elseif ($colorMode === 'bw') {
-                $unitRate = $isDuplex ? ($shop->rate_bw_double / 2) : $shop->rate_bw_single;
-            } else {
-                $unitRate = $isDuplex ? ($shop->rate_color_double / 2) : $shop->rate_color_single;
-            }
-            $totalAmount = round($totalPages * $unitRate * $copies, 2);
+            $unitRate = $isDuplex ? ($shop->rate_color_double / 2) : $shop->rate_color_single;
+        }
+        $totalAmount = round($document['pages'] * $unitRate * $copies, 2);
+
+        $trxId = $this->customerTrxId($request);
+        if ($trxId && $rejection = $this->payments->rejection($shop, $trxId, $totalAmount)) {
+            return back()->withInput()->with('error_alert', $rejection);
         }
 
-        // Strict TrxID and Payment Validation
-        $paymentMethod = $request->payment_method;
-        $trxId = strtoupper(trim($request->input('payment_trx_id', '')));
-        $paymentStatus = 'pending';
-        $matchedTx = null;
-
-        if (in_array($paymentMethod, ['bkash', 'nagad'])) {
-            if (!empty($trxId)) {
-                // 1. Check if this TrxID has already been claimed by a completed or paid print job
-                $alreadyUsedJob = PrintJob::where('shop_id', $shop->id)
-                    ->where('payment_trx_id', $trxId)
-                    ->where('payment_status', 'paid')
-                    ->first();
-
-                if ($alreadyUsedJob) {
-                    return back()->withInput()->with('error_alert', "এই TrxID ({$trxId}) ইতিমধ্যে ব্যবহার করা হয়েছে! অনুগ্রহ করে সঠিক বা নতুন ট্রানজেকশন আইডি দিন।");
-                }
-
-                // 2. Check if transaction exists in database (received via Android SMS app)
-                $matchedTx = \App\Models\Transaction::where('shop_id', $shop->id)
-                    ->where('trx_id', $trxId)
-                    ->where('status', 'completed')
-                    ->first();
-
-                if ($matchedTx) {
-                    // Check if transaction was already linked to an existing paid job
-                    if ($matchedTx->print_job_id) {
-                        return back()->withInput()->with('error_alert', "এই পেমেন্ট ট্রানজেকশনটি ({$trxId}) ইতিমধ্যে অন্য একটি অর্ডারে সম্পন্ন হয়ে গেছে!");
-                    }
-
-                    // Check if paid amount is sufficient for the job total amount
-                    if ((float)$matchedTx->amount < (float)$totalAmount) {
-                        return back()->withInput()->with('error_alert', "প্রদত্ত TrxID-এর পেমেন্ট পরিমাণ (৳{$matchedTx->amount}) আপনার মোট বিলের (৳{$totalAmount}) চেয়ে কম! অনুগ্রহ করে সঠিক পরিমাণের পেমেন্ট করুন অথবা কাউন্টারে ক্যাশ দিন।");
-                    }
-
-                    // Payment verified!
-                    $paymentStatus = 'paid';
-                } else {
-                    // If SMS has not synced yet from phone, leave payment_status as 'pending'
-                    // Once Android SMS App detects the SMS, it will verify and mark as paid.
-                    $paymentStatus = 'pending';
-                }
-            } else {
-                $paymentStatus = 'pending';
-            }
-        } elseif ($paymentMethod === 'cash') {
-            $paymentStatus = 'pending';
-        }
-
-        // Store file
-        $fileName = 'job_' . time() . '_' . Str::random(8) . '.' . $extension;
-        $path = $file->storeAs('print_uploads', $fileName, 'public');
-
-        $jobToken = 'PS-' . strtoupper(Str::random(8));
+        $fileName = 'job_' . time() . '_' . Str::random(8) . '.' . $document['extension'];
+        $path = $request->file('document')->storeAs('print_uploads', $fileName, PrintStorage::DISK);
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
-            'job_token' => $jobToken,
-            'customer_name' => $request->input('customer_name', 'কাস্টমার'),
+            'job_token' => $this->newJobToken(),
+            'customer_name' => $request->input('customer_name') ?: 'কাস্টমার',
             'customer_phone' => $request->customer_phone,
             'pickup_reference' => $request->input('pickup_reference'),
             'file_name' => $fileName,
-            'original_name' => $originalName,
+            'original_name' => $this->displayName($request->file('document')),
             'file_path' => $path,
-            'file_type' => $extension,
-            'total_pages' => $totalPages,
+            'file_type' => $document['extension'],
+            'total_pages' => $document['pages'],
             'copies' => $copies,
             'color_mode' => $colorMode,
             'is_duplex' => $isDuplex,
             'paper_size' => $paperSize,
-            'page_range' => $request->input('page_range'),
+            'page_range' => $document['page_range'],
             'total_amount' => $totalAmount,
-            'payment_method' => $paymentMethod,
-            'payment_trx_id' => $trxId ?: null,
-            'payment_status' => $paymentStatus,
+            'needs_review' => !$document['verified'],
+            'payment_method' => $request->payment_method,
+            'payment_trx_id' => $trxId,
+            'payment_status' => 'pending',
             'print_status' => 'queued',
         ]);
 
-        // Link matched transaction if found
-        if ($matchedTx && $paymentStatus === 'paid') {
-            $matchedTx->update([
-                'print_job_id' => $job->id,
-                'sender_number' => $request->customer_phone ?: $matchedTx->sender_number,
-            ]);
+        // Released at once when the shop's phone has already reported this payment;
+        // otherwise the SMS webhook releases it when the payment arrives.
+        if ($trxId) {
+            $this->payments->settle($job, $trxId);
         }
 
-        return redirect()->route('customer.status', $jobToken);
+        return redirect()->route('customer.status', $job->job_token);
     }
 
     public function showNidUploadPage($slug)
@@ -236,21 +144,25 @@ class CustomerPrintController extends Controller
         }
 
         if (!$shop->has_nid_print) {
-            return redirect()->route('customer.upload', $slug)->with('error_alert', 'এই দোকানে এনআইডি প্রিন্ট সেবাটি বর্তমানে বন্ধ রয়েছে।');
+            return redirect()->route('customer.upload', $slug)->with('error_alert', self::CLOSED_NID);
         }
 
         return view('customer.nid_upload', compact('shop'));
     }
 
-    public function submitNidJob(Request $request, $slug, \App\Services\NidPdfService $nidPdfService)
+    public function submitNidJob(Request $request, $slug, NidPdfService $nidPdfService)
     {
         $shop = Shop::where('slug', $slug)->firstOrFail();
         if (!$shop->is_active || !$shop->isSubscriptionActive()) {
             return response()->view('customer.shop_closed', compact('shop'), 403);
         }
 
-        if ($shop->has_nid_print === false || $shop->has_nid_print === 0 || $shop->has_nid_print === '0') {
-            return redirect()->route('customer.upload', $slug)->with('error_alert', 'এই দোকানে এনআইডি প্রিন্ট সেবাটি বন্ধ রয়েছে।');
+        if ($shop->is_office_mode) {
+            return redirect()->route('customer.office_nid_upload', $slug);
+        }
+
+        if (!$shop->has_nid_print) {
+            return redirect()->route('customer.upload', $slug)->with('error_alert', self::CLOSED_NID);
         }
 
         // Auto-fill fallback defaults to avoid unexpected validation blocks
@@ -263,113 +175,39 @@ class CustomerPrintController extends Controller
         $request->validate([
             'color_mode' => 'required|in:bw,color',
             'copies' => 'required|integer|min:1|max:100',
+            'customer_name' => 'nullable|string|max:100',
             'pickup_reference' => 'nullable|string|max:100',
             'payment_method' => 'required|in:bkash,nagad,cash',
             'payment_trx_id' => 'nullable|string|max:50',
             'customer_phone' => 'nullable|string|max:20',
         ]);
 
-        // Ensure both front and back images are provided (either as file or base64 data URI)
-        $hasFront = $request->hasFile('front_file') || (!empty($request->input('front_cropped_data')) && strlen($request->input('front_cropped_data')) > 50);
-        $hasBack  = $request->hasFile('back_file')  || (!empty($request->input('back_cropped_data'))  && strlen($request->input('back_cropped_data')) > 50);
-
-        if (!$hasFront || !$hasBack) {
-            return back()->withInput()->with('error_alert', 'এনআইডি কার্ডের সামনের অংশ (Front) এবং পেছনের অংশ (Back) উভয় পাশের ছবি সঠিকভাবে প্রদান করতে হবে।');
-        }
-
         $copies = (int) $request->copies;
         $colorMode = $request->color_mode;
 
-        // Calculate rate based on Shop NID pricing
         if ($colorMode === 'bw') {
-            $unitRate = (float) ($shop->rate_nid_bw ?: $shop->rate_bw_single);
+            $unitRate = (float) $shop->rate_nid_bw ?: (float) $shop->rate_bw_single;
         } else {
-            $unitRate = (float) ($shop->rate_nid_color ?: $shop->rate_color_single);
+            $unitRate = (float) $shop->rate_nid_color ?: (float) $shop->rate_color_single;
         }
         $totalAmount = round($unitRate * $copies, 2);
 
-        // Strict TrxID and Payment Validation (matching system standard)
-        $paymentMethod = $request->payment_method;
-        $trxId = strtoupper(trim($request->input('payment_trx_id', '')));
-        $paymentStatus = 'pending';
-        $matchedTx = null;
-
-        if (in_array($paymentMethod, ['bkash', 'nagad'])) {
-            if (!empty($trxId)) {
-                $alreadyUsedJob = PrintJob::where('shop_id', $shop->id)
-                    ->where('payment_trx_id', $trxId)
-                    ->where('payment_status', 'paid')
-                    ->first();
-
-                if ($alreadyUsedJob) {
-                    return back()->withInput()->with('error_alert', "এই TrxID ({$trxId}) ইতিমধ্যে ব্যবহার করা হয়েছে! অনুগ্রহ করে সঠিক বা নতুন ট্রানজেকশন আইডি দিন।");
-                }
-
-                $matchedTx = \App\Models\Transaction::where('shop_id', $shop->id)
-                    ->where('trx_id', $trxId)
-                    ->where('status', 'completed')
-                    ->first();
-
-                if ($matchedTx) {
-                    if ($matchedTx->print_job_id) {
-                        return back()->withInput()->with('error_alert', "এই পেমেন্ট ট্রানজেকশনটি ({$trxId}) ইতিমধ্যে অন্য একটি অর্ডারে সম্পন্ন হয়ে গেছে!");
-                    }
-
-                    if ((float)$matchedTx->amount < (float)$totalAmount) {
-                        return back()->withInput()->with('error_alert', "প্রদত্ত TrxID-এর পেমেন্ট পরিমাণ (৳{$matchedTx->amount}) আপনার মোট বিলের (৳{$totalAmount}) চেয়ে কম! অনুগ্রহ করে সঠিক পরিমাণের পেমেন্ট করুন অথবা কাউন্টারে ক্যাশ দিন।");
-                    }
-
-                    $paymentStatus = 'paid';
-                } else {
-                    $paymentStatus = 'pending';
-                }
-            } else {
-                $paymentStatus = 'pending';
-            }
-        } elseif ($paymentMethod === 'cash') {
-            $paymentStatus = 'pending';
+        $trxId = $this->customerTrxId($request);
+        if ($trxId && $rejection = $this->payments->rejection($shop, $trxId, $totalAmount)) {
+            return back()->withInput()->with('error_alert', $rejection);
         }
 
-        // Save temporary front and back images
-        $tempFrontPath = storage_path('app/temp_in_front_' . Str::random(10) . '.jpg');
-        $tempBackPath  = storage_path('app/temp_in_back_' . Str::random(10) . '.jpg');
-
-        $this->saveImageInput($request, 'front', $tempFrontPath);
-        $this->saveImageInput($request, 'back', $tempBackPath);
-
-        // Generate standardized A4 PDF
-        $fileName = 'job_nid_' . time() . '_' . Str::random(8) . '.pdf';
-        $relativePdfPath = 'print_uploads/' . $fileName;
-        $fullPdfPath = storage_path('app/public/' . $relativePdfPath);
-
-        // Ensure directory exists
-        if (!file_exists(dirname($fullPdfPath))) {
-            @mkdir(dirname($fullPdfPath), 0777, true);
-        }
-
-        try {
-            $nidPdfService->generateA4NidPdf($tempFrontPath, $tempBackPath, $colorMode, $fullPdfPath);
-        } catch (\Exception $e) {
-            @unlink($tempFrontPath);
-            @unlink($tempBackPath);
-            return back()->withInput()->with('error_alert', 'এনআইডি প্রিন্ট ফাইল তৈরি করতে সমস্যা হয়েছে: ' . $e->getMessage());
-        }
-
-        // Clean up input temp files
-        @unlink($tempFrontPath);
-        @unlink($tempBackPath);
-
-        $jobToken = 'PS-' . strtoupper(Str::random(8));
+        $path = $this->buildNidPdf($request, $nidPdfService, $colorMode, 'job_nid_');
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
-            'job_token' => $jobToken,
-            'customer_name' => $request->input('customer_name', 'এনআইডি কাস্টমার'),
+            'job_token' => $this->newJobToken(),
+            'customer_name' => $request->input('customer_name') ?: 'এনআইডি কাস্টমার',
             'customer_phone' => $request->customer_phone,
             'pickup_reference' => $request->input('pickup_reference'),
-            'file_name' => $fileName,
+            'file_name' => basename($path),
             'original_name' => 'NID_Card_' . date('Ymd_His') . '.pdf',
-            'file_path' => $relativePdfPath,
+            'file_path' => $path,
             'file_type' => 'pdf',
             'total_pages' => 1,
             'copies' => $copies,
@@ -378,52 +216,24 @@ class CustomerPrintController extends Controller
             'paper_size' => 'A4',
             'page_range' => '1',
             'total_amount' => $totalAmount,
-            'payment_method' => $paymentMethod,
-            'payment_trx_id' => $trxId ?: null,
-            'payment_status' => $paymentStatus,
+            'payment_method' => $request->payment_method,
+            'payment_trx_id' => $trxId,
+            'payment_status' => 'pending',
             'print_status' => 'queued',
         ]);
 
-        if ($matchedTx && $paymentStatus === 'paid') {
-            $matchedTx->update([
-                'print_job_id' => $job->id,
-                'sender_number' => $request->customer_phone ?: $matchedTx->sender_number,
-            ]);
+        if ($trxId) {
+            $this->payments->settle($job, $trxId);
         }
 
-        return redirect()->route('customer.status', $jobToken);
-    }
-
-    protected function saveImageInput(Request $request, string $side, string $destPath): void
-    {
-        $base64Key = "{$side}_cropped_data";
-        $fileKey = "{$side}_file";
-
-        $data = $request->input($base64Key);
-        if (!empty($data) && is_string($data)) {
-            if (str_contains($data, ',')) {
-                $data = substr($data, strpos($data, ',') + 1);
-            }
-            $binary = base64_decode($data);
-            if ($binary !== false && strlen($binary) > 50) {
-                file_put_contents($destPath, $binary);
-                return;
-            }
-        }
-
-        if ($request->hasFile($fileKey)) {
-            $file = $request->file($fileKey);
-            copy($file->getRealPath(), $destPath);
-            return;
-        }
-
-        throw new \Exception("এনআইডি কার্ডের {$side} অংশের ছবি পাওয়া যায়নি। অনুগ্রহ করে আবার আপলোড করুন।");
+        return redirect()->route('customer.status', $job->job_token);
     }
 
     /*
     |--------------------------------------------------------------------------
     | Office / Corporate Internal Printing (Zero Payment, Instant Auto-Print)
     |--------------------------------------------------------------------------
+    | Free printing: every action below must refuse shops that are not offices.
     */
 
     public function showOfficeUploadPage($slug)
@@ -431,6 +241,10 @@ class CustomerPrintController extends Controller
         $shop = Shop::where('slug', $slug)->firstOrFail();
         if (!$shop->is_active || !$shop->isSubscriptionActive()) {
             return response()->view('customer.shop_closed', compact('shop'), 403);
+        }
+
+        if (!$shop->is_office_mode) {
+            return redirect()->route('customer.upload', $slug);
         }
 
         return view('customer.office_upload', compact('shop'));
@@ -443,73 +257,44 @@ class CustomerPrintController extends Controller
             return response()->view('customer.shop_closed', compact('shop'), 403);
         }
 
+        if (!$shop->is_office_mode) {
+            return redirect()->route('customer.upload', $slug);
+        }
+
         $request->validate([
             'document' => 'required|file|max:51200|mimes:pdf,doc,docx,jpg,jpeg,png',
             'color_mode' => 'required|in:bw,color,photocopy',
             'is_duplex' => 'nullable',
             'copies' => 'required|integer|min:1|max:100',
-            'paper_size' => 'nullable|string',
+            'total_pages' => 'nullable|integer|min:1|max:5000',
+            'doc_total_pages' => 'nullable|integer|min:1|max:5000',
+            'page_range' => 'nullable|string|max:100',
+            'paper_size' => 'nullable|in:' . self::PAPER_SIZES,
             'employee_name' => 'nullable|string|max:100',
             'pickup_reference' => 'nullable|string|max:100',
         ]);
 
-        $file = $request->file('document');
-        $originalName = $file->getClientOriginalName();
-        $extension = $file->getClientOriginalExtension();
+        $document = $this->inspectDocument($request, $request->file('document'));
 
-        $rawDocPages = (int) ($request->input('doc_total_pages', $request->input('total_pages', 1)));
-        $totalPages = (int) ($request->input('total_pages', 1));
-        if (strtolower($extension) === 'pdf') {
-            try {
-                $content = file_get_contents($file->getRealPath());
-                $matches = [];
-                if (preg_match_all("/\/Type\s*\/Page\b/", $content, $matches)) {
-                    $detectedPages = count($matches[0]);
-                    if ($detectedPages > 0) {
-                        $rawDocPages = $detectedPages;
-                        $totalPages = $detectedPages;
-                    }
-                }
-            } catch (\Exception $e) {}
-        }
-        if ($rawDocPages < 1) $rawDocPages = 1;
-
-        // Process custom page_range if provided (e.g. "1-5, 8")
-        $pageRange = trim($request->input('page_range', ''));
-        if (!empty($pageRange)) {
-            $rangeCount = self::parsePageRangeCount($pageRange, $rawDocPages);
-            if ($rangeCount > 0) {
-                $totalPages = $rangeCount;
-            }
-        }
-        if ($totalPages < 1) $totalPages = 1;
-
-        $copies = (int) $request->copies;
-        $isDuplex = $request->boolean('is_duplex');
-        $colorMode = $request->color_mode;
-        $paperSize = $request->input('paper_size', 'A4');
-
-        $fileName = 'office_' . time() . '_' . Str::random(8) . '.' . $extension;
-        $path = $file->storeAs('print_uploads', $fileName, 'public');
-
-        $jobToken = 'PS-' . strtoupper(Str::random(8));
+        $fileName = 'office_' . time() . '_' . Str::random(8) . '.' . $document['extension'];
+        $path = $request->file('document')->storeAs('print_uploads', $fileName, PrintStorage::DISK);
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
-            'job_token' => $jobToken,
-            'customer_name' => $request->input('employee_name', 'অফিস কর্মী'),
+            'job_token' => $this->newJobToken(),
+            'customer_name' => $request->input('employee_name') ?: 'অফিস কর্মী',
             'customer_phone' => null,
             'pickup_reference' => $request->input('pickup_reference'),
             'file_name' => $fileName,
-            'original_name' => $originalName,
+            'original_name' => $this->displayName($request->file('document')),
             'file_path' => $path,
-            'file_type' => $extension,
-            'total_pages' => $totalPages,
-            'copies' => $copies,
-            'color_mode' => $colorMode,
-            'is_duplex' => $isDuplex,
-            'paper_size' => $paperSize,
-            'page_range' => $request->input('page_range'),
+            'file_type' => $document['extension'],
+            'total_pages' => $document['pages'],
+            'copies' => (int) $request->copies,
+            'color_mode' => $request->color_mode,
+            'is_duplex' => $request->boolean('is_duplex'),
+            'paper_size' => $request->input('paper_size') ?: 'A4',
+            'page_range' => $document['page_range'],
             'total_amount' => 0.00,
             'payment_method' => 'cash',
             'payment_trx_id' => 'OFFICE-INTERNAL',
@@ -518,7 +303,7 @@ class CustomerPrintController extends Controller
             'is_office_job' => true,
         ]);
 
-        return redirect()->route('customer.status', $jobToken);
+        return redirect()->route('customer.status', $job->job_token);
     }
 
     public function showOfficeNidUploadPage($slug)
@@ -528,14 +313,30 @@ class CustomerPrintController extends Controller
             return response()->view('customer.shop_closed', compact('shop'), 403);
         }
 
+        if (!$shop->is_office_mode) {
+            return redirect()->route('customer.nid_upload', $slug);
+        }
+
+        if (!$shop->has_nid_print) {
+            return redirect()->route('customer.office_upload', $slug)->with('error_alert', self::CLOSED_NID);
+        }
+
         return view('customer.office_nid_upload', compact('shop'));
     }
 
-    public function submitOfficeNidJob(Request $request, $slug, \App\Services\NidPdfService $nidPdfService)
+    public function submitOfficeNidJob(Request $request, $slug, NidPdfService $nidPdfService)
     {
         $shop = Shop::where('slug', $slug)->firstOrFail();
         if (!$shop->is_active || !$shop->isSubscriptionActive()) {
             return response()->view('customer.shop_closed', compact('shop'), 403);
+        }
+
+        if (!$shop->is_office_mode) {
+            return redirect()->route('customer.nid_upload', $slug);
+        }
+
+        if (!$shop->has_nid_print) {
+            return redirect()->route('customer.office_upload', $slug)->with('error_alert', self::CLOSED_NID);
         }
 
         $request->validate([
@@ -545,56 +346,21 @@ class CustomerPrintController extends Controller
             'pickup_reference' => 'nullable|string|max:100',
         ]);
 
-        $hasFront = $request->hasFile('front_file') || (!empty($request->input('front_cropped_data')) && strlen($request->input('front_cropped_data')) > 50);
-        $hasBack  = $request->hasFile('back_file')  || (!empty($request->input('back_cropped_data'))  && strlen($request->input('back_cropped_data')) > 50);
-
-        if (!$hasFront || !$hasBack) {
-            return back()->withInput()->with('error_alert', 'এনআইডি কার্ডের সামনের ও পেছনের উভয় অংশের ছবি সঠিকভাবে প্রদান করতে হবে।');
-        }
-
-        $copies = (int) $request->copies;
-        $colorMode = $request->color_mode;
-
-        $tempFrontPath = storage_path('app/temp_in_front_' . Str::random(10) . '.jpg');
-        $tempBackPath  = storage_path('app/temp_in_back_' . Str::random(10) . '.jpg');
-
-        $this->saveImageInput($request, 'front', $tempFrontPath);
-        $this->saveImageInput($request, 'back', $tempBackPath);
-
-        $fileName = 'office_nid_' . time() . '_' . Str::random(8) . '.pdf';
-        $relativePdfPath = 'print_uploads/' . $fileName;
-        $fullPdfPath = storage_path('app/public/' . $relativePdfPath);
-
-        if (!file_exists(dirname($fullPdfPath))) {
-            @mkdir(dirname($fullPdfPath), 0777, true);
-        }
-
-        try {
-            $nidPdfService->generateA4NidPdf($tempFrontPath, $tempBackPath, $colorMode, $fullPdfPath);
-        } catch (\Exception $e) {
-            @unlink($tempFrontPath);
-            @unlink($tempBackPath);
-            return back()->withInput()->with('error_alert', 'ফাইল প্রসেসিং ত্রুটি: ' . $e->getMessage());
-        }
-
-        @unlink($tempFrontPath);
-        @unlink($tempBackPath);
-
-        $jobToken = 'PS-' . strtoupper(Str::random(8));
+        $path = $this->buildNidPdf($request, $nidPdfService, $request->color_mode, 'office_nid_');
 
         $job = PrintJob::create([
             'shop_id' => $shop->id,
-            'job_token' => $jobToken,
-            'customer_name' => $request->input('employee_name', 'অফিস কর্মী'),
+            'job_token' => $this->newJobToken(),
+            'customer_name' => $request->input('employee_name') ?: 'অফিস কর্মী',
             'customer_phone' => null,
             'pickup_reference' => $request->input('pickup_reference'),
-            'file_name' => $fileName,
+            'file_name' => basename($path),
             'original_name' => 'Office_NID_' . date('Ymd_His') . '.pdf',
-            'file_path' => $relativePdfPath,
+            'file_path' => $path,
             'file_type' => 'pdf',
             'total_pages' => 1,
-            'copies' => $copies,
-            'color_mode' => $colorMode,
+            'copies' => (int) $request->copies,
+            'color_mode' => $request->color_mode,
             'is_duplex' => false,
             'paper_size' => 'A4',
             'page_range' => '1',
@@ -606,7 +372,132 @@ class CustomerPrintController extends Controller
             'is_office_job' => true,
         ]);
 
-        return redirect()->route('customer.status', $jobToken);
+        return redirect()->route('customer.status', $job->job_token);
+    }
+
+    private function newJobToken(): string
+    {
+        return 'PS-' . strtoupper(Str::random(8));
+    }
+
+    private function displayName(UploadedFile $file): string
+    {
+        return Str::limit($file->getClientOriginalName(), 200, '…');
+    }
+
+    private function customerTrxId(Request $request): ?string
+    {
+        if (!in_array($request->payment_method, ['bkash', 'nagad'], true)) {
+            return null;
+        }
+
+        return strtoupper(preg_replace('/\s+/', '', (string) $request->input('payment_trx_id'))) ?: null;
+    }
+
+    private function ensureModeIsOffered(Shop $shop, string $colorMode): void
+    {
+        $offered = match ($colorMode) {
+            'color' => $shop->has_color_print,
+            'photocopy' => $shop->has_photocopier,
+            // The page falls back to B&W when the shop has switched every mode off.
+            default => $shop->has_bw_print || (!$shop->has_color_print && !$shop->has_photocopier),
+        };
+
+        if (!$offered) {
+            throw ValidationException::withMessages(['color_mode' => 'এই দোকানে নির্বাচিত প্রিন্ট মোডটি বর্তমানে চালু নেই।']);
+        }
+    }
+
+    /**
+     * The pages to bill are counted here from the file itself. When that is not possible
+     * the customer's number is used and the job is marked for the shopkeeper to check.
+     *
+     * @return array{extension: string, pages: int, page_range: ?string, verified: bool}
+     */
+    private function inspectDocument(Request $request, UploadedFile $file): array
+    {
+        $extension = $this->inspector->extension($file);
+        $counted = $this->inspector->pageCount($file->getRealPath(), $extension);
+        $claimed = max(1, (int) $request->input('doc_total_pages'), (int) $request->input('total_pages'));
+
+        // The page count stored in a Word file can be outdated, so the higher number counts.
+        $pages = in_array($extension, ['doc', 'docx'], true) ? max($claimed, (int) $counted) : ($counted ?? $claimed);
+
+        $pageRange = null;
+        $rangeText = trim((string) $request->input('page_range'));
+        if ($rangeText !== '' && $counted !== 1) {
+            // The Windows agent prints Word files whole, so a range would be billed but not honoured.
+            if (in_array($extension, ['doc', 'docx'], true)) {
+                throw ValidationException::withMessages(['page_range' => 'ওয়ার্ড ফাইলে নির্দিষ্ট পেজ বাছাই করা যায় না। ফাইলটি PDF করে দিন অথবা সব পেজ প্রিন্ট করুন।']);
+            }
+
+            $range = PageRange::parse($rangeText, $pages);
+            if (!$range) {
+                throw ValidationException::withMessages(['page_range' => "পেজ রেঞ্জ সঠিক নয়। এই ফাইলে মোট {$pages} পেজ আছে, উদাহরণ: 1-5, 8"]);
+            }
+            $pageRange = $range->value;
+            $pages = $range->count;
+        }
+
+        return [
+            'extension' => $extension,
+            'pages' => $pages,
+            'page_range' => $pageRange,
+            'verified' => $counted !== null,
+        ];
+    }
+
+    /** Build the A4 sheet with both sides of the card and return its path on the private disk. */
+    private function buildNidPdf(Request $request, NidPdfService $nidPdfService, string $colorMode, string $prefix): string
+    {
+        $request->validate([
+            'front_file' => 'nullable|file|max:15360|mimes:jpg,jpeg,png,webp',
+            'back_file' => 'nullable|file|max:15360|mimes:jpg,jpeg,png,webp',
+            'front_cropped_data' => 'nullable|string|max:20000000',
+            'back_cropped_data' => 'nullable|string|max:20000000',
+        ]);
+
+        $front = $this->imageInput($request, 'front');
+        $back = $this->imageInput($request, 'back');
+        if ($front === null || $back === null) {
+            throw ValidationException::withMessages([
+                'front_file' => 'এনআইডি কার্ডের সামনের অংশ (Front) এবং পেছনের অংশ (Back) উভয় পাশের ছবি সঠিকভাবে প্রদান করতে হবে।',
+            ]);
+        }
+
+        $path = 'print_uploads/' . $prefix . time() . '_' . Str::random(8) . '.pdf';
+        PrintStorage::disk()->makeDirectory('print_uploads');
+
+        $frontPath = tempnam(sys_get_temp_dir(), 'nid');
+        $backPath = tempnam(sys_get_temp_dir(), 'nid');
+        try {
+            file_put_contents($frontPath, $front);
+            file_put_contents($backPath, $back);
+            $nidPdfService->generateA4NidPdf($frontPath, $backPath, $colorMode, PrintStorage::disk()->path($path));
+        } catch (\Throwable $e) {
+            report($e);
+            throw ValidationException::withMessages(['front_file' => 'এনআইডি প্রিন্ট ফাইল তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে JPG বা PNG ছবি দিয়ে আবার চেষ্টা করুন।']);
+        } finally {
+            @unlink($frontPath);
+            @unlink($backPath);
+        }
+
+        return $path;
+    }
+
+    private function imageInput(Request $request, string $side): ?string
+    {
+        $data = $request->input("{$side}_cropped_data");
+        if (is_string($data) && $data !== '') {
+            $binary = base64_decode(Str::after($data, ','), true);
+            if ($binary !== false && strlen($binary) > 50) {
+                return $binary;
+            }
+        }
+
+        $file = $request->file("{$side}_file");
+
+        return $file ? file_get_contents($file->getRealPath()) : null;
     }
 
     public function jobStatus($jobToken)
@@ -633,68 +524,11 @@ class CustomerPrintController extends Controller
      */
     public function autoCropDocument(Request $request)
     {
-        $file = $request->file('file') ?? $request->file('image');
-        $fileContent = null;
-        $fileName = 'document.jpg';
-
-        if ($file && $file->isValid()) {
-            $fileContent = file_get_contents($file->getRealPath());
-            $fileName = $file->getClientOriginalName() ?: 'document.jpg';
-        } elseif ($request->filled('image_data')) {
-            $dataUri = $request->input('image_data');
-            if (preg_match('/^data:image\/(\w+);base64,/', $dataUri)) {
-                $fileContent = base64_decode(substr($dataUri, strpos($dataUri, ',') + 1));
-            } else {
-                $fileContent = base64_decode($dataUri);
-            }
-        }
-
-        if (!$fileContent) {
-            return response()->json([
-                'success' => false,
-                'message' => 'কোনো ছবি পাওয়া যায়নি। অনুগ্রহ করে ফাইল আপলোড বা পেস্ট করুন।'
-            ], 400);
-        }
-
-        $endpointUrl = $this->getAiEndpointUrl('auto-crop-document');
-        $aiKey = config('services.python_ai.key', 'penghor_secret_key_121');
-
-        try {
-            $response = Http::withHeaders([
-                'x-api-key' => $aiKey,
-            ])->withOptions([
-                'allow_redirects' => [
-                    'max' => 5,
-                    'strict' => true,
-                    'referer' => true,
-                    'protocols' => ['http', 'https'],
-                ],
-            ])->timeout(30)->attach(
-                'file',
-                $fileContent,
-                $fileName
-            )->post($endpointUrl);
-
-            if ($response->successful()) {
-                $croppedBinary = $response->body();
-                return response()->json([
-                    'success' => true,
-                    'image_data' => 'data:image/jpeg;base64,' . base64_encode($croppedBinary),
-                    'source' => 'python_ai',
-                ]);
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Python AI ক্রপিং প্রসেস করতে ব্যর্থ হয়েছে (স্ট্যাটাস: ' . $response->status() . ')',
-            ], 200);
-
-        } catch (\Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Python AI সার্ভারে সংযোগ করা যায়নি: ' . $e->getMessage(),
-            ], 200);
-        }
+        return $this->askAi($request, 'auto-crop-document', fn ($response) => response()->json([
+            'success' => true,
+            'image_data' => 'data:image/jpeg;base64,' . base64_encode($response->body()),
+            'source' => 'python_ai',
+        ]));
     }
 
     /**
@@ -702,63 +536,51 @@ class CustomerPrintController extends Controller
      */
     public function detectDocumentCorners(Request $request)
     {
+        return $this->askAi($request, 'detect-document-corners', fn ($response) => response()->json($response->json()));
+    }
+
+    private function askAi(Request $request, string $endpoint, \Closure $onSuccess)
+    {
+        $request->validate([
+            'file' => 'nullable|file|max:15360|mimes:jpg,jpeg,png,webp',
+            'image' => 'nullable|file|max:15360|mimes:jpg,jpeg,png,webp',
+            'image_data' => 'nullable|string|max:20000000',
+        ]);
+
         $file = $request->file('file') ?? $request->file('image');
-        $fileContent = null;
-        $fileName = 'document.jpg';
+        $content = $file
+            ? file_get_contents($file->getRealPath())
+            : base64_decode(Str::after((string) $request->input('image_data'), ','), true);
 
-        if ($file && $file->isValid()) {
-            $fileContent = file_get_contents($file->getRealPath());
-            $fileName = $file->getClientOriginalName() ?: 'document.jpg';
-        } elseif ($request->filled('image_data')) {
-            $dataUri = $request->input('image_data');
-            if (preg_match('/^data:image\/(\w+);base64,/', $dataUri)) {
-                $fileContent = base64_decode(substr($dataUri, strpos($dataUri, ',') + 1));
-            } else {
-                $fileContent = base64_decode($dataUri);
-            }
-        }
-
-        if (!$fileContent) {
+        if (!$content || !@getimagesizefromstring($content)) {
             return response()->json([
                 'success' => false,
-                'message' => 'কোনো ছবি পাওয়া যায়নি।'
+                'message' => 'কোনো ছবি পাওয়া যায়নি। অনুগ্রহ করে ফাইল আপলোড বা পেস্ট করুন।',
             ], 400);
         }
 
-        $endpointUrl = $this->getAiEndpointUrl('detect-document-corners');
-        $aiKey = config('services.python_ai.key', 'penghor_secret_key_121');
-
         try {
-            $response = Http::withHeaders([
-                'x-api-key' => $aiKey,
-            ])->withOptions([
-                'allow_redirects' => [
-                    'max' => 5,
-                    'strict' => true,
-                    'referer' => true,
-                    'protocols' => ['http', 'https'],
-                ],
-            ])->timeout(30)->attach(
-                'file',
-                $fileContent,
-                $fileName
-            )->post($endpointUrl);
-
-            if ($response->successful()) {
-                return response()->json($response->json());
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'AI কর্নার ডিটেকশন ব্যর্থ হয়েছে (স্ট্যাটাস: ' . $response->status() . ')',
-            ], 200);
-
+            $response = Http::withHeaders(['x-api-key' => (string) config('services.python_ai.key')])
+                ->withOptions(['allow_redirects' => ['max' => 5, 'strict' => true, 'protocols' => ['http', 'https']]])
+                ->timeout(30)
+                ->attach('file', $content, 'document.jpg')
+                ->post($this->getAiEndpointUrl($endpoint));
         } catch (\Exception $e) {
+            Log::warning("AI service unreachable ({$endpoint}): " . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'Python AI সার্ভারে সংযোগ পাওয়া যায়নি: ' . $e->getMessage(),
-            ], 200);
+                'message' => 'AI সার্ভারে সংযোগ করা যায়নি। ছবিটি নিজে ক্রপ করে নিন।',
+            ]);
         }
+
+        if ($response->successful()) {
+            return $onSuccess($response);
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'AI প্রসেস করতে ব্যর্থ হয়েছে (স্ট্যাটাস: ' . $response->status() . ')',
+        ]);
     }
 
     /**

@@ -133,9 +133,9 @@
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-300 mb-1.5">bKash App Secret:</label>
-                    <input type="password" name="bkash_pgw_app_secret" value="{{ old('bkash_pgw_app_secret', $bkashAppSecret ?? '') }}" 
+                    <input type="password" name="bkash_pgw_app_secret" autocomplete="new-password" 
                         class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
-                        placeholder="••••••••••••••••">
+                        placeholder="{{ in_array('bkash_pgw_app_secret', $savedSecrets) ? 'সেভ করা আছে (বদলাতে নতুনটি লিখুন)' : 'এখনো দেওয়া হয়নি' }}">
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-300 mb-1.5">bKash Username:</label>
@@ -145,9 +145,9 @@
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-300 mb-1.5">bKash Password:</label>
-                    <input type="password" name="bkash_pgw_password" value="{{ old('bkash_pgw_password', $bkashPassword ?? '') }}" 
+                    <input type="password" name="bkash_pgw_password" autocomplete="new-password" 
                         class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
-                        placeholder="••••••••••••••••">
+                        placeholder="{{ in_array('bkash_pgw_password', $savedSecrets) ? 'সেভ করা আছে (বদলাতে নতুনটি লিখুন)' : 'এখনো দেওয়া হয়নি' }}">
                 </div>
             </div>
         </div>
@@ -193,9 +193,9 @@
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-300 mb-1.5">SMTP Password / App Password:</label>
-                    <input type="password" name="mail_password" value="{{ old('mail_password', $mailPassword ?? '') }}" 
+                    <input type="password" name="mail_password" autocomplete="new-password" 
                         class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
-                        placeholder="••••••••••••••••">
+                        placeholder="{{ in_array('mail_password', $savedSecrets) ? 'সেভ করা আছে (বদলাতে নতুনটি লিখুন)' : 'এখনো দেওয়া হয়নি' }}">
                 </div>
             </div>
 

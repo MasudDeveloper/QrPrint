@@ -35,9 +35,16 @@ return [
         ],
     ],
 
+    'bkash' => [
+        'app_key' => env('BKASH_APP_KEY'),
+        'app_secret' => env('BKASH_APP_SECRET'),
+        'username' => env('BKASH_USERNAME'),
+        'password' => env('BKASH_PASSWORD'),
+    ],
+
     'python_ai' => [
         'url' => env('PYTHON_AI_API_URL', 'https://importentapi.rootvabd.com/python_api/proxy.php'),
-        'key' => env('PYTHON_AI_API_KEY', 'penghor_secret_key_121'),
+        'key' => env('PYTHON_AI_API_KEY'),
     ],
 
 ];

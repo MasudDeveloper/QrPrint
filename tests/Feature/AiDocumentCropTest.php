@@ -12,7 +12,7 @@ class AiDocumentCropTest extends TestCase
 {
     public function test_ai_endpoint_url_auto_upgrades_http_to_https_for_rootvabd()
     {
-        $controller = new CustomerPrintController();
+        $controller = app(CustomerPrintController::class);
         
         // When configured with http://importentapi.rootvabd.com/python_api/proxy.php
         config(['services.python_ai.url' => 'http://importentapi.rootvabd.com/python_api/proxy.php']);
@@ -28,7 +28,7 @@ class AiDocumentCropTest extends TestCase
 
     public function test_ai_endpoint_url_preserves_standard_fastapi_host()
     {
-        $controller = new CustomerPrintController();
+        $controller = app(CustomerPrintController::class);
         config(['services.python_ai.url' => 'http://127.0.0.1:8000']);
         
         $cropUrl = $controller->getAiEndpointUrl('auto-crop-document');

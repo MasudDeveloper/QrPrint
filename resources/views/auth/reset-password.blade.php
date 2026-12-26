@@ -54,7 +54,7 @@
                     <label class="block text-xs font-bold text-slate-700 mb-1.5">নতুন পাসওয়ার্ড</label>
                     <input type="password" name="password" required autofocus
                         class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition-all"
-                        placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড">
+                        placeholder="কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড">
                 </div>
 
                 <div>

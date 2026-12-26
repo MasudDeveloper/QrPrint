@@ -108,7 +108,7 @@
                         <label for="userPasswordInput" class="block text-xs font-bold text-slate-700 mb-1.5">পাসওয়ার্ড</label>
                         <input type="password" id="userPasswordInput" name="password" required autocomplete="new-password"
                             class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20"
-                            placeholder="কমপক্ষে ৬ অক্ষর">
+                            placeholder="কমপক্ষে ৮ অক্ষর">
                     </div>
 
                     <div>

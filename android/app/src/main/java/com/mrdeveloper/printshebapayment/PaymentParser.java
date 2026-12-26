@@ -1,127 +1,88 @@
 package com.mrdeveloper.printshebapayment;
 
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/**
+ * Turns an official bKash / Nagad "money received" message into a payment.
+ * Anything else, including money going out and messages from other senders, is ignored.
+ */
 public class PaymentParser {
 
+    // "received ... Tk 1,250.00": the first amount after the word, never the fee or the balance
+    private static final Pattern RECEIVED_AMOUNT = Pattern.compile(
+            "\\breceived\\b.*?\\bTk\\.?\\s*([0-9][0-9,]*(?:\\.[0-9]+)?)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TRX_ID = Pattern.compile(
+            "\\b(?:TrxID|TxnID)\\b\\s*:?\\s*([A-Za-z0-9]{6,20})\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SENDER_PHONE = Pattern.compile(
+            "(?:from|sender)\\s*:?\\s*(?:\\+?88)?(01[0-9]{9})\\b", Pattern.CASE_INSENSITIVE);
+
     public static class ParsedPayment {
-        public String method; // bkash, nagad, rocket
+        public String method; // bkash, nagad
         public double amount;
         public String senderPhone;
         public String trxId;
         public boolean isValid;
 
-        public ParsedPayment() {
-            this.isValid = false;
-        }
-
         @Override
         public String toString() {
-            return method.toUpperCase() + ": ৳" + amount + " | TrxID: " + trxId + " | From: " + senderPhone;
+            return (method != null ? method.toUpperCase(Locale.ROOT) : "?") + ": ৳" + amount + " | TrxID: " + trxId + " | From: " + senderPhone;
         }
     }
 
-    public static ParsedPayment parse(String sender, String messageBody) {
+    /**
+     * Which wallet a notification officially comes from, or null.
+     *
+     * @param packageName app that posted the notification
+     * @param isSmsApp    whether that app is the phone's SMS app
+     * @param title       notification title; for an SMS this is the sender
+     */
+    public static String officialMethod(String packageName, boolean isSmsApp, String title) {
+        if ("com.bKash.customerapp".equals(packageName) || "com.bkash.businessapp".equals(packageName)) {
+            return "bkash";
+        }
+        if ("com.konasl.nagad".equals(packageName) || "com.konasl.nagad.merchant".equals(packageName)) {
+            return "nagad";
+        }
+        if (!isSmsApp || title == null) {
+            return null;
+        }
+
+        switch (title.trim().toLowerCase(Locale.ROOT)) {
+            case "bkash":
+            case "16247":
+                return "bkash";
+            case "nagad":
+            case "16167":
+                return "nagad";
+            default:
+                return null;
+        }
+    }
+
+    public static ParsedPayment parse(String method, String message) {
         ParsedPayment payment = new ParsedPayment();
-        if (messageBody == null || messageBody.trim().isEmpty()) {
+        if (method == null || message == null) {
             return payment;
         }
 
-        String msg = messageBody.trim();
-        String senderUpper = sender != null ? sender.toUpperCase() : "";
-
-        // 1. Check bKash pattern
-        // Example: "You have received Tk 20.00 from 01711223344. Ref . Fee Tk 0.00. Balance Tk 550.00. TrxID BLA892K123 at 12/10/2026 14:30"
-        if (senderUpper.contains("BKASH") || senderUpper.contains("16247") || msg.toLowerCase().contains("trxid") && msg.toLowerCase().contains("bkash")) {
-            payment.method = "bkash";
-
-            Pattern pAmount = Pattern.compile("(?:Tk|amount:?\\s*Tk)\\s*([0-9,.]+)", Pattern.CASE_INSENSITIVE);
-            Matcher mAmount = pAmount.matcher(msg);
-            if (mAmount.find()) {
-                payment.amount = parseDoubleSafe(mAmount.group(1));
-            }
-
-            Pattern pTrx = Pattern.compile("TrxID\\s*[:\\s]?\\s*([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE);
-            Matcher mTrx = pTrx.matcher(msg);
-            if (mTrx.find()) {
-                payment.trxId = mTrx.group(1).trim().toUpperCase();
-            }
-
-            Pattern pPhone = Pattern.compile("(?:from|sender:?)\\s*(01[0-9]{9})", Pattern.CASE_INSENSITIVE);
-            Matcher mPhone = pPhone.matcher(msg);
-            if (mPhone.find()) {
-                payment.senderPhone = mPhone.group(1).trim();
-            }
-
-            if (payment.amount > 0 && payment.trxId != null && !payment.trxId.isEmpty()) {
-                payment.isValid = true;
-                return payment;
-            }
+        Matcher amount = RECEIVED_AMOUNT.matcher(message);
+        Matcher trxId = TRX_ID.matcher(message);
+        if (!amount.find() || !trxId.find()) {
+            return payment;
         }
 
-        // 2. Check Nagad pattern
-        // Example: "Money Received. Amount: Tk 30.00. Sender: 01811223344. TxnID: 72HJ91KL. Balance: Tk 1,200.00."
-        if (senderUpper.contains("NAGAD") || senderUpper.contains("16167") || msg.toLowerCase().contains("txnid") && msg.toLowerCase().contains("nagad")) {
-            payment.method = "nagad";
+        payment.method = method;
+        payment.amount = Double.parseDouble(amount.group(1).replace(",", ""));
+        payment.trxId = trxId.group(1).toUpperCase(Locale.ROOT);
 
-            Pattern pAmount = Pattern.compile("(?:Amount:\\s*Tk|Tk)\\s*([0-9,.]+)", Pattern.CASE_INSENSITIVE);
-            Matcher mAmount = pAmount.matcher(msg);
-            if (mAmount.find()) {
-                payment.amount = parseDoubleSafe(mAmount.group(1));
-            }
-
-            Pattern pTrx = Pattern.compile("TxnID\\s*[:\\s]?\\s*([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE);
-            Matcher mTrx = pTrx.matcher(msg);
-            if (mTrx.find()) {
-                payment.trxId = mTrx.group(1).trim().toUpperCase();
-            }
-
-            Pattern pPhone = Pattern.compile("(?:Sender:\\s*|from\\s*)(01[0-9]{9})", Pattern.CASE_INSENSITIVE);
-            Matcher mPhone = pPhone.matcher(msg);
-            if (mPhone.find()) {
-                payment.senderPhone = mPhone.group(1).trim();
-            }
-
-            if (payment.amount > 0 && payment.trxId != null && !payment.trxId.isEmpty()) {
-                payment.isValid = true;
-                return payment;
-            }
+        Matcher phone = SENDER_PHONE.matcher(message);
+        if (phone.find()) {
+            payment.senderPhone = phone.group(1);
         }
 
-        // 3. Fallback generic SMS with TrxID / TxnID and Amount
-        Pattern pGenericTrx = Pattern.compile("(?:TrxID|TxnID)\\s*[:\\s]?\\s*([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE);
-        Matcher mGenericTrx = pGenericTrx.matcher(msg);
-        if (mGenericTrx.find()) {
-            payment.trxId = mGenericTrx.group(1).trim().toUpperCase();
-            payment.method = msg.toLowerCase().contains("nagad") ? "nagad" : "bkash";
-
-            Pattern pGenericAmount = Pattern.compile("(?:Tk|amount)\\s*([0-9,.]+)", Pattern.CASE_INSENSITIVE);
-            Matcher mGenericAmount = pGenericAmount.matcher(msg);
-            if (mGenericAmount.find()) {
-                payment.amount = parseDoubleSafe(mGenericAmount.group(1));
-            }
-
-            Pattern pGenericPhone = Pattern.compile("(01[0-9]{9})");
-            Matcher mGenericPhone = pGenericPhone.matcher(msg);
-            if (mGenericPhone.find()) {
-                payment.senderPhone = mGenericPhone.group(1);
-            }
-
-            if (payment.amount > 0 && payment.trxId != null) {
-                payment.isValid = true;
-            }
-        }
-
+        payment.isValid = payment.amount > 0;
         return payment;
-    }
-
-    private static double parseDoubleSafe(String val) {
-        if (val == null) return 0.0;
-        try {
-            return Double.parseDouble(val.replace(",", "").trim());
-        } catch (Exception e) {
-            return 0.0;
-        }
     }
 }

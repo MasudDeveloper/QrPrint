@@ -4,12 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class PrintJob extends Model
 {
     protected $fillable = [
         'shop_id',
+        'printer_id',
         'job_token',
         'customer_name',
         'customer_phone',
@@ -25,6 +27,7 @@ class PrintJob extends Model
         'paper_size',
         'page_range',
         'total_amount',
+        'needs_review',
         'payment_method',
         'payment_trx_id',
         'payment_sender_number',
@@ -42,6 +45,7 @@ class PrintJob extends Model
         'is_duplex' => 'boolean',
         'is_deleted_from_disk' => 'boolean',
         'is_office_job' => 'boolean',
+        'needs_review' => 'boolean',
         'total_amount' => 'decimal:2',
         'printed_at' => 'datetime',
         'cancelled_at' => 'datetime',
@@ -59,5 +63,15 @@ class PrintJob extends Model
     public function shop(): BelongsTo
     {
         return $this->belongsTo(Shop::class);
+    }
+
+    public function printer(): BelongsTo
+    {
+        return $this->belongsTo(Printer::class);
+    }
+
+    public function transactions(): HasMany
+    {
+        return $this->hasMany(Transaction::class);
     }
 }

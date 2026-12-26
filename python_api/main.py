@@ -9,7 +9,9 @@ import numpy as np
 import os
 
 # Secret API Key to protect your server from unauthorized use
-SECRET_API_KEY = os.getenv("PYTHON_AI_API_KEY", "penghor_secret_key_121")
+SECRET_API_KEY = os.getenv("PYTHON_AI_API_KEY", "")
+if not SECRET_API_KEY:
+    raise RuntimeError("Set the PYTHON_AI_API_KEY environment variable before starting the server.")
 
 # Global session variables — loaded once at startup
 session = None

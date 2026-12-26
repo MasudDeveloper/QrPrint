@@ -517,10 +517,11 @@
                     <div class="w-10 h-10 rounded-xl ${iconBg} flex items-center justify-center text-xl shrink-0">${isSuccess ? '🎉' : '❌'}</div>
                     <div class="flex-1 min-w-0">
                         <p class="text-xs font-black ${titleColor}">${title}</p>
-                        <p class="text-xs text-slate-200 mt-0.5">${body}</p>
+                        <p class="text-xs text-slate-200 mt-0.5" data-toast-body></p>
                     </div>
                     <button type="button" onclick="this.closest('#shopSubLiveToast').remove()" class="text-slate-400 hover:text-white text-sm font-bold">&times;</button>
                 </div>`;
+            toast.querySelector('[data-toast-body]').textContent = body;
             setTimeout(() => { if (toast && toast.parentNode) toast.remove(); }, 9000);
         }
 
