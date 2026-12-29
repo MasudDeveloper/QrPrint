@@ -160,6 +160,7 @@
                             placeholder="যেমন: পিসি-৩ / অডিট ফাইল">
                     </div>
                 </div>
+                @include('partials.remember_employee_name')
                 <span class="text-[10px] text-slate-400 block">
                     প্রিন্টারে কার পেজ বের হচ্ছে তা সহজে শনাক্ত করার জন্য নাম ও রেফারেন্স ব্যবহৃত হবে।
                 </span>

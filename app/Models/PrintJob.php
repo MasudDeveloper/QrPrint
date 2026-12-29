@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 class PrintJob extends Model
@@ -81,6 +82,33 @@ class PrintJob extends Model
         $sheetsPerCopy = $this->is_duplex ? (int) ceil($this->total_pages / 2) : (int) $this->total_pages;
 
         return $sheetsPerCopy * (int) $this->copies;
+    }
+
+    /**
+     * Finished prints and sheets per employee, most paper first. Staff type their own name,
+     * so differences in spacing, letter case and Unicode form still count as one person.
+     */
+    public static function totalsByEmployee(Collection $jobs): Collection
+    {
+        return $jobs->where('print_status', 'printed')
+            ->groupBy(function (self $job) {
+                $name = strtr($job->employeeLabel(), ["\u{09DC}" => "\u{09A1}\u{09BC}", "\u{09DD}" => "\u{09A2}\u{09BC}", "\u{09DF}" => "\u{09AF}\u{09BC}"]);
+
+                return mb_strtolower(preg_replace('/\s+/u', ' ', trim($name)));
+            })
+            ->map(fn (Collection $own) => [
+                'name' => $own->sortByDesc('id')->first()->employeeLabel(),
+                'prints' => $own->count(),
+                'color_sheets' => $own->where('color_mode', 'color')->sum(fn (self $job) => $job->sheetsUsed()),
+                'sheets' => $own->sum(fn (self $job) => $job->sheetsUsed()),
+            ])
+            ->sortByDesc('sheets')
+            ->values();
+    }
+
+    public function employeeLabel(): string
+    {
+        return $this->customer_name ?: 'অফিস কর্মী';
     }
 
     public function printStatusLabel(): string

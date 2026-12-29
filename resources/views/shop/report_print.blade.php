@@ -73,6 +73,33 @@
         @endif
     </div>
 
+    @if($employees->isNotEmpty())
+        <!-- Totals per employee -->
+        <div>
+            <h2 class="text-sm font-black text-black mb-1">কর্মী ধরে মোট কাগজ</h2>
+            <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                    <tr class="border-b border-black font-bold text-slate-800">
+                        <th class="py-2">কর্মী</th>
+                        <th class="py-2 text-right">প্রিন্ট</th>
+                        <th class="py-2 text-right">রঙিন কাগজ</th>
+                        <th class="py-2 text-right">মোট কাগজ</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-300">
+                    @foreach($employees as $employee)
+                        <tr>
+                            <td class="py-1.5 font-bold">{{ $employee['name'] }}</td>
+                            <td class="py-1.5 text-right font-en">{{ $employee['prints'] }}</td>
+                            <td class="py-1.5 text-right font-en">{{ $employee['color_sheets'] }}</td>
+                            <td class="py-1.5 text-right font-en font-bold">{{ $employee['sheets'] }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    @endif
+
     <!-- Table -->
     <div>
         <table class="w-full text-left text-xs border-collapse">

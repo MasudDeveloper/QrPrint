@@ -39,6 +39,7 @@ class Shop extends Model
         'last_app_heartbeat_at',
         'subscription_plan',
         'subscription_expires_at',
+        'expiry_reminder_sent',
         'is_lifetime',
     ];
 
@@ -118,6 +119,35 @@ class Shop extends Model
         }
 
         return $this->subscription_expires_at->isFuture();
+    }
+
+    /**
+     * How many days before expiry (3 or 1) a reminder is due now, or null when none is.
+     */
+    public function dueExpiryReminder(): ?int
+    {
+        $expiresAt = $this->subscription_expires_at;
+        if ($this->is_lifetime || !$expiresAt || $expiresAt->isPast()) {
+            return null;
+        }
+        // The 24 hour trial would be "about to expire" from the moment of sign-up.
+        if ($this->created_at && $this->created_at->copy()->addHours(25)->gte($expiresAt)) {
+            return null;
+        }
+
+        $days = match (true) {
+            $expiresAt->lte(now()->addDay()) => 1,
+            $expiresAt->lte(now()->addDays(3)) => 3,
+            default => null,
+        };
+        $alreadySent = in_array($this->expiry_reminder_sent, [$this->expiryReminderKey(1), $this->expiryReminderKey($days ?? 0)], true);
+
+        return $days && !$alreadySent ? $days : null;
+    }
+
+    public function expiryReminderKey(int $days): string
+    {
+        return $this->subscription_expires_at->timestamp . ':' . $days;
     }
 
     /**

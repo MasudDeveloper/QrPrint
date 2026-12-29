@@ -307,8 +307,8 @@
                         <span>💰 সেটআপ ও প্যাকেজ রেট দেখুন ⬇</span>
                     </a>
 
-                    <a href="#video-demo" class="w-full sm:w-auto px-8 py-4 rounded-full text-sm font-black text-rose-600 bg-white hover:bg-rose-50 border-2 border-rose-500 shadow-sm transition-all hover:scale-105 flex items-center justify-center gap-2">
-                        <span>🎯 ফ্রি ডেমো টেস্ট করুন</span>
+                    <a href="{{ empty($videoUrl) ? route('register') : '#video-demo' }}" class="w-full sm:w-auto px-8 py-4 rounded-full text-sm font-black text-rose-600 bg-white hover:bg-rose-50 border-2 border-rose-500 shadow-sm transition-all hover:scale-105 flex items-center justify-center gap-2">
+                        <span>{{ empty($videoUrl) ? 'ফ্রি চালিয়ে দেখুন' : 'ভিডিওতে দেখুন' }}</span>
                     </a>
                 </div>
             </div>

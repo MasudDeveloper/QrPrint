@@ -293,6 +293,7 @@
                             placeholder="যেমন: পিসি-২ / স্টাফ ফাইল">
                     </div>
                 </div>
+                @include('partials.remember_employee_name')
             </div>
 
             <!-- STEP 4: A4 LIVE MOCKUP -->

@@ -1111,7 +1111,9 @@ class ShopController extends Controller
 
         $jobs = $query->latest()->paginate(25)->withQueryString();
 
-        return view('shop.reports', compact('shop', 'jobs', 'metrics', 'period', 'startDate', 'endDate', 'periodLabel'));
+        $employees = $shop->is_office_mode ? PrintJob::totalsByEmployee($allPeriodJobs) : collect();
+
+        return view('shop.reports', compact('shop', 'jobs', 'metrics', 'period', 'startDate', 'endDate', 'periodLabel', 'employees'));
     }
 
     /**
@@ -1145,6 +1147,18 @@ class ShopController extends Controller
 
         // Names come from customers; a leading = + - @ would run as a formula in Excel.
         $safe = fn ($value) => preg_match('/^[=+\-@\t\r]./s', (string) $value) ? "'" . $value : $value;
+
+        if ($shop->is_office_mode && $request->input('summary') === 'employees') {
+            return response()->streamDownload(function () use ($jobs, $safe) {
+                $file = fopen('php://output', 'w');
+                fputs($file, "\xEF\xBB\xBF");
+                fputcsv($file, ['কর্মী (Employee)', 'প্রিন্ট (Prints)', 'রঙিন কাগজ (Color Sheets)', 'মোট কাগজ (Total Sheets)']);
+                foreach (PrintJob::totalsByEmployee($jobs) as $row) {
+                    fputcsv($file, [$safe($row['name']), $row['prints'], $row['color_sheets'], $row['sheets']]);
+                }
+                fclose($file);
+            }, str_replace('Report-', 'Employees-', $fileName), ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
 
         $callback = function () use ($jobs, $shop, $safe) {
             $file = fopen('php://output', 'w');
@@ -1278,6 +1292,8 @@ class ShopController extends Controller
             'failed_jobs' => $jobs->where('print_status', 'failed')->count(),
         ];
 
-        return view('shop.report_print', compact('shop', 'jobs', 'metrics', 'periodLabel'));
+        $employees = $shop->is_office_mode ? PrintJob::totalsByEmployee($jobs) : collect();
+
+        return view('shop.report_print', compact('shop', 'jobs', 'metrics', 'periodLabel', 'employees'));
     }
 }

@@ -147,6 +147,51 @@
         </div>
     </div>
 
+    @if($shop->is_office_mode)
+        <!-- Totals per employee -->
+        <div class="bg-slate-900/80 rounded-3xl border border-slate-800 shadow-sm overflow-hidden">
+            <div class="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white">কর্মী ধরে মোট কাগজ</h3>
+                    <p class="text-xs text-slate-400 mt-1">{{ $periodLabel }}</p>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs font-bold">
+                    @if($period !== 'this_month')
+                        <a href="{{ route('shop.reports', ['period' => 'this_month']) }}" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white">এই মাসের মোট দেখুন</a>
+                    @endif
+                    @if($employees->isNotEmpty())
+                        <a href="{{ route('shop.reports.export', ['summary' => 'employees', 'period' => $period, 'start_date' => $startDate, 'end_date' => $endDate]) }}" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">এক্সেলে নামান</a>
+                    @endif
+                </div>
+            </div>
+            <div class="overflow-auto max-h-96">
+                <table class="w-full text-left text-sm text-slate-300">
+                    <thead class="bg-slate-950 text-slate-400 text-xs sticky top-0">
+                        <tr>
+                            <th class="px-5 py-3">কর্মী</th>
+                            <th class="px-3 py-3 text-right">প্রিন্ট</th>
+                            <th class="px-3 py-3 text-right">রঙিন কাগজ</th>
+                            <th class="px-5 py-3 text-right">মোট কাগজ</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/80">
+                        @forelse($employees as $employee)
+                            <tr>
+                                <td class="px-5 py-3 font-bold text-white">{{ $employee['name'] }}</td>
+                                <td class="px-3 py-3 text-right font-en">{{ number_format($employee['prints']) }}</td>
+                                <td class="px-3 py-3 text-right font-en text-rose-400">{{ number_format($employee['color_sheets']) }}</td>
+                                <td class="px-5 py-3 text-right font-en font-black text-indigo-300">{{ number_format($employee['sheets']) }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4" class="px-5 py-8 text-center text-slate-500">এই সময়ে কোনো সফল প্রিন্ট নেই।</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <p class="px-5 py-3 border-t border-slate-800 text-xs text-slate-500">শুধু সফল প্রিন্ট ধরা হয়েছে। একই কর্মী আলাদা বানানে নাম লিখলে আলাদা দেখাবে।</p>
+        </div>
+    @endif
+
     <!-- Data Table -->
     <div class="bg-slate-900/80 rounded-3xl border border-slate-800 shadow-sm overflow-hidden">
         <div class="p-5 border-b border-slate-800 flex items-center justify-between">
